@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>ラファウ 関節モーション調整</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --glass: rgba(15, 23, 42, 0.88);
+    --line: rgba(255, 255, 255, 0.16);
+    --muted: #a0aec0;
+    --blue: #90cdf4;
+    --gold: #fbd38d;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+  body {
+    color: #f7fafc;
+    background: #111827;
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  }
+  button, input, select { font: inherit; }
+  button {
+    color: #f7fafc;
+    background: rgba(45, 55, 72, 0.94);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  button:disabled { opacity: 0.45; cursor: wait; }
+  button:focus-visible, input:focus-visible { outline: 2px solid #63b3ed; outline-offset: 2px; }
+
+  #stage, #scene-background, #background-dimmer, #canvas-wrap {
+    position: absolute;
+    inset: 0;
+  }
+  #stage { overflow: hidden; background: #121926; }
+  #scene-background {
+    background: url('./bg.png') center / cover no-repeat;
+    transition: opacity 180ms ease;
+  }
+  #scene-background.hidden { opacity: 0; }
+  #background-dimmer { background: #000; opacity: 0.18; pointer-events: none; }
+  #canvas-wrap { z-index: 1; touch-action: none; }
+  #canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+
+  #topbar {
+    position: absolute;
+    z-index: 5;
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    left: 12px;
+    right: 12px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .brand, #panel-toggle, #panel-close, .topbar-link {
+    border: 1px solid var(--line);
+    background: var(--glass);
+    box-shadow: 0 5px 20px rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  .brand {
+    min-width: 0;
+    padding: 8px 11px;
+    border-radius: 11px;
+    font-size: 12px;
+    font-weight: 700;
+    pointer-events: auto;
+  }
+  #current-motion { color: var(--blue); margin-left: 6px; }
+  #panel-toggle, #panel-close, .topbar-link {
+    flex: 0 0 auto;
+    padding: 8px 11px;
+    font-size: 12px;
+    pointer-events: auto;
+  }
+  .topbar-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; }
+  .topbar-link { color: #f7fafc; font-size: 11px; text-decoration: none; white-space: nowrap; }
+  .return-short { display: none; }
+  .brand-short { display: none; }
+
+  #tuner-panel {
+    position: absolute;
+    z-index: 6;
+    top: calc(env(safe-area-inset-top, 0px) + 58px);
+    right: 12px;
+    width: min(350px, calc(100vw - 24px));
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 154px);
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: var(--glass);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+  }
+  #tuner-panel.open { display: flex; }
+  .panel-header {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .panel-header strong { color: var(--blue); font-size: 12px; }
+  #panel-close { padding: 5px 8px; font-size: 11px; }
+  #panel-content { overflow-y: auto; overscroll-behavior: contain; padding: 10px; }
+  .section {
+    margin-bottom: 9px;
+    padding: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 11px;
+    background: rgba(255, 255, 255, 0.045);
+  }
+  .section:last-child { margin-bottom: 0; }
+  .section-title {
+    margin: 0 0 7px;
+    color: #cbd5e0;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+  .motion-chips, .expression-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .chip {
+    width: auto;
+    padding: 5px 8px;
+    font-size: 10px;
+    white-space: nowrap;
+  }
+  .chip.active { background: #2b6cb0; border-color: #63b3ed; }
+  .expression-chips .chip.active { background: #805ad5; border-color: #b794f4; }
+  .control-row { display: flex; gap: 6px; margin-top: 7px; }
+  .control-row button { flex: 1; padding: 7px 8px; font-size: 10px; }
+  .control-row .primary { background: #2f855a; border-color: #38a169; }
+  .control-row .danger { background: #9b2c2c; border-color: #c53030; }
+  .joint-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 8px; }
+  .joint-tabs button { padding: 6px 4px; font-size: 10px; }
+  .joint-tabs button.active { background: #2b6cb0; border-color: #63b3ed; }
+  .joint-column { display: none; }
+  .joint-column.active { display: block; }
+  .slider-row { margin: 0 0 7px; }
+  .slider-header { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 2px; font-size: 10px; }
+  .slider-value { color: var(--blue); font-family: ui-monospace, monospace; }
+  .right-column .slider-value { color: var(--gold); }
+  input[type="range"] { width: 100%; margin: 0; accent-color: #63b3ed; }
+  .right-column input[type="range"] { accent-color: #ed8936; }
+  .camera-grid { display: grid; grid-template-columns: 1fr; gap: 5px; }
+  .camera-row { display: grid; grid-template-columns: 72px 1fr 38px; align-items: center; gap: 6px; font-size: 10px; }
+  .camera-row output { color: var(--blue); text-align: right; font-family: ui-monospace, monospace; }
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10px; }
+  .toggle-row input { accent-color: #63b3ed; }
+  #status { min-height: 15px; margin: 7px 2px 0; color: #68d391; font-size: 10px; text-align: center; }
+
+  #timeline {
+    position: absolute;
+    z-index: 4;
+    left: 50%;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+    transform: translateX(-50%);
+    width: min(680px, calc(100vw - 24px));
+    display: grid;
+    grid-template-columns: auto auto minmax(40px, 1fr) 112px auto;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 10px;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background: var(--glass);
+    box-shadow: 0 8px 25px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  #timeline button { padding: 7px 9px; font-size: 10px; white-space: nowrap; }
+  #time-label { min-width: 106px; color: #e2e8f0; font: 10px ui-monospace, monospace; text-align: right; }
+  #loop-toggle { display: flex; align-items: center; gap: 4px; font-size: 9px; white-space: nowrap; }
+  #loop-toggle input { accent-color: #63b3ed; }
+  #load-error {
+    position: absolute;
+    z-index: 8;
+    left: 12px;
+    right: 12px;
+    top: calc(env(safe-area-inset-top, 0px) + 56px);
+    display: none;
+    padding: 9px 11px;
+    border: 1px solid rgba(252, 129, 129, 0.7);
+    border-radius: 10px;
+    background: rgba(116, 35, 35, 0.92);
+    font-size: 11px;
+    white-space: pre-wrap;
+  }
+
+  @media (max-width: 700px) {
+    #topbar { left: 8px; right: 8px; }
+    .brand { padding: 7px 8px; font-size: 10px; }
+    .brand-full { display: none; }
+    .brand-short { display: inline; }
+    #current-motion { display: inline-block; max-width: 54px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; }
+    .topbar-actions { gap: 4px; }
+    .topbar-link { padding: 7px 6px; font-size: 9px; }
+    #panel-toggle { padding: 7px 8px; font-size: 10px; }
+    .return-long { display: inline; }
+    .return-short { display: none; }
+    #tuner-panel {
+      top: auto;
+      left: 8px;
+      right: 8px;
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+      width: auto;
+      max-height: min(52dvh, 470px);
+      border-radius: 14px;
+    }
+    #panel-content { padding: 8px; }
+    .section { padding: 8px; margin-bottom: 7px; }
+    #timeline {
+      width: calc(100vw - 16px);
+      bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+      grid-template-columns: auto auto minmax(28px, 1fr) 88px;
+      gap: 5px;
+      padding: 7px;
+    }
+    #timeline button { padding: 7px 6px; font-size: 9px; }
+    #time-label { min-width: 84px; font-size: 9px; }
+    #loop-toggle { grid-column: 4; justify-self: end; }
+    #seek-slider { grid-column: 1 / 4; grid-row: 2; }
+  }
+  @media (max-width: 360px) {
+    #panel-toggle { padding: 7px 8px; font-size: 10px; }
+    #timeline { grid-template-columns: auto auto minmax(25px, 1fr) 80px; }
+    #time-label { min-width: 76px; }
+  }
+</style>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+  <main id="stage">
+    <div id="scene-background"></div>
+    <div id="background-dimmer"></div>
+    <div id="canvas-wrap"></div>
+
+    <header id="topbar">
+      <div class="brand"><span class="brand-full">関節モーション調整</span><span class="brand-short">関節調整</span> <span id="current-motion">読み込み中</span></div>
+      <div class="topbar-actions">
+        <a class="topbar-link" href="./index.html"><span class="return-long">← コンパニオンに戻る</span><span class="return-short">← 戻る</span></a>
+        <button id="panel-toggle" type="button" aria-expanded="false">⚙ 調整パネル</button>
+      </div>
+    </header>
+
+    <aside id="tuner-panel" aria-label="モーション調整パネル">
+      <div class="panel-header">
+        <strong>モーション・関節・表示調整</strong>
+        <button id="panel-close" type="button">閉じる</button>
+      </div>
+      <div id="panel-content">
+        <section class="section">
+          <h2 class="section-title">モーション</h2>
+          <div class="motion-chips" id="motion-chips"></div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">表情プレビュー</h2>
+          <div class="expression-chips" id="expression-chips"></div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">関節調整（単位: rad）</h2>
+          <div class="control-row">
+            <button type="button" id="mirror-l2r">L → R</button>
+            <button type="button" id="mirror-r2l">R → L</button>
+            <button type="button" id="reset-motion" class="danger">このモーションを初期化</button>
+          </div>
+          <div class="joint-tabs" role="tablist" aria-label="調整する部位">
+            <button type="button" class="active" data-joint-tab="left">左腕</button>
+            <button type="button" data-joint-tab="right">右腕</button>
+            <button type="button" data-joint-tab="center">背骨・首</button>
+          </div>
+          <div id="joint-left" class="joint-column active"></div>
+          <div id="joint-right" class="joint-column right-column"></div>
+          <div id="joint-center" class="joint-column"></div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">カメラ・背景</h2>
+          <div class="camera-grid">
+            <label class="camera-row"><span>カメラ上下 Y</span><input id="camera-y" type="range" min="7" max="24" step="0.1" value="13.5"><output id="camera-y-value">13.5</output></label>
+            <label class="camera-row"><span>距離 Z</span><input id="camera-z" type="range" min="10" max="42" step="0.1" value="24"><output id="camera-z-value">24.0</output></label>
+            <label class="camera-row"><span>左右パン</span><input id="camera-pan" type="range" min="-8" max="8" step="0.1" value="0"><output id="camera-pan-value">0.0</output></label>
+            <label class="camera-row"><span>背景の暗さ</span><input id="background-darkness" type="range" min="0" max="0.75" step="0.01" value="0.18"><output id="background-darkness-value">0.18</output></label>
+            <label class="toggle-row"><span>背景画像を表示（./bg.png）</span><input id="background-toggle" type="checkbox" checked></label>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2 class="section-title">書き出し</h2>
+          <div class="control-row">
+            <button type="button" id="copy-json" class="primary">📋 JSONコピー</button>
+            <button type="button" id="download-json">💾 JSONダウンロード</button>
+          </div>
+          <div id="status" role="status" aria-live="polite"></div>
+        </section>
+      </div>
+    </aside>
+
+    <div id="load-error" role="alert"></div>
+
+    <section id="timeline" aria-label="モーション再生位置">
+      <button type="button" id="play-pause" disabled>▶ 再生</button>
+      <button type="button" id="restart" disabled>↺ 先頭</button>
+      <input id="seek-slider" type="range" min="0" max="1000" step="1" value="0" aria-label="再生位置" disabled>
+      <span id="time-label">0.00 / 0.00 秒</span>
+      <label id="loop-toggle"><input type="checkbox" id="loop-checkbox" checked>ループ</label>
+    </section>
+  </main>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MMDLoader } from 'three/addons/loaders/MMDLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+const MODEL_FILE = "model/rafal_mixamo.pmx";
+const MOTION_FILES = [
+  "あくび.fbx", "嬉しい.fbx", "強く頷く.fbx", "怒る.fbx", "思考.fbx",
+  "悲しい.fbx", "慌てる.fbx", "照れる.fbx", "熱弁.fbx", "通常待機.fbx",
+  "頷き.fbx", "食べる・飲む.fbx", "首を振る.fbx"
+].map(file => ({
+  name: file.replace(/\.fbx$/i, ''),
+  file: file.startsWith('model/') ? file : `model/${file}`
+}));
+
+const DEFAULT_VALS = {
+  L_shoulderY: 0.0,   R_shoulderY: 0.0,
+  L_shoulderFwd: 0.0, R_shoulderFwd: 0.0,
+  L_spread: 0.62,     R_spread: 0.62,
+  L_forward: 0.04,    R_forward: 0.04,
+  L_armTwist: 0.0,    R_armTwist: 0.0,
+  L_elbowBend: 0.0,   R_elbowBend: 0.0,
+  L_wristBend: 0.0,   R_wristBend: 0.0,
+  L_wristTwist: 0.0,  R_wristTwist: 0.0,
+  L_fingerCurl: 0.0,  R_fingerCurl: 0.0,
+  L_thumbCurl: 0.0,   R_thumbCurl: 0.0,
+  spinePitch: 0.0,    neckPitch: 0.0
+};
+
+const ARM_PARAMS = [
+  { base: 'shoulderY', label: '肩 上下', min: -0.6, max: 0.6, step: 0.01 },
+  { base: 'shoulderFwd', label: '肩 前後', min: -0.6, max: 0.6, step: 0.01 },
+  { base: 'spread', label: '腕 開き', min: -0.5, max: 1.5, step: 0.01 },
+  { base: 'forward', label: '腕 前後', min: -1.0, max: 1.0, step: 0.01 },
+  { base: 'armTwist', label: '腕 ひねり', min: -1.5, max: 1.5, step: 0.01 },
+  { base: 'elbowBend', label: 'ひじ 曲げ', min: -1.2, max: 1.2, step: 0.01 },
+  { base: 'wristBend', label: '手首 曲げ', min: -1.0, max: 1.0, step: 0.01 },
+  { base: 'wristTwist', label: '手首 ひねり', min: -1.5, max: 1.5, step: 0.01 },
+  { base: 'fingerCurl', label: '4指 握り', min: -0.5, max: 1.2, step: 0.01 },
+  { base: 'thumbCurl', label: '親指 曲げ', min: -0.8, max: 0.8, step: 0.01 }
+];
+const CENTER_PARAMS = [
+  { key: 'spinePitch', label: '背骨 前傾 (spinePitch)', min: -0.5, max: 0.5, step: 0.01 },
+  { key: 'neckPitch', label: '首 前傾 (neckPitch)', min: -0.6, max: 0.6, step: 0.01 }
+];
+
+const EXPRESSION_PRESETS = [
+  { id: 'neutral', label: '通常' },
+  { id: 'smile', label: '微笑み' },
+  { id: 'happy', label: '笑顔' },
+  { id: 'gentle', label: '穏やか' },
+  { id: 'shy', label: '照れ' },
+  { id: 'embarrassed', label: '赤面' },
+  { id: 'serious', label: '真剣' },
+  { id: 'surprise', label: '驚き' },
+  { id: 'sad', label: '悲しみ' },
+  { id: 'angry', label: '怒り' },
+  { id: 'sleep', label: '眠り' }
+];
+const LOCAL_SETTINGS_KEY = 'rafal_joint_tuner_settings_v1';
+const SHARED_SETTINGS_KEY = 'rafal_motion_settings_v1';
+const statusEl = document.getElementById('status');
+let RAW_SETTINGS = {};
+let ALL_SETTINGS = {};
+
+function showStatus(message, isError = false) {
+  statusEl.textContent = message;
+  statusEl.style.color = isError ? '#fc8181' : '#68d391';
+  clearTimeout(showStatus.timer);
+  showStatus.timer = setTimeout(() => { statusEl.textContent = ''; }, 3500);
+}
+
+function showLoadError(message, error) {
+  const banner = document.getElementById('load-error');
+  banner.textContent = message;
+  banner.style.display = 'block';
+  if (error) console.error(message, error);
+}
+
+function normalizeSetting(motionSettings) {
+  const normalized = { ...DEFAULT_VALS };
+  const baseKeys = ['shoulderY', 'shoulderFwd', 'spread', 'forward', 'armTwist', 'elbowBend', 'wristBend', 'wristTwist', 'fingerCurl', 'thumbCurl'];
+  baseKeys.forEach(base => {
+    if (motionSettings[base] !== undefined) {
+      normalized['L_' + base] = motionSettings[base];
+      normalized['R_' + base] = motionSettings[base];
+    }
+    if (motionSettings['L_' + base] !== undefined) normalized['L_' + base] = motionSettings['L_' + base];
+    if (motionSettings['R_' + base] !== undefined) normalized['R_' + base] = motionSettings['R_' + base];
+  });
+  if (motionSettings.spinePitch !== undefined) normalized.spinePitch = motionSettings.spinePitch;
+  if (motionSettings.neckPitch !== undefined) normalized.neckPitch = motionSettings.neckPitch;
+  return normalized;
+}
+
+function mergeSetting(baseSettings, incomingSettings) {
+  const merged = { ...baseSettings };
+  const baseKeys = ['shoulderY', 'shoulderFwd', 'spread', 'forward', 'armTwist', 'elbowBend', 'wristBend', 'wristTwist', 'fingerCurl', 'thumbCurl'];
+  baseKeys.forEach(base => {
+    const sharedValue = incomingSettings[base];
+    if (typeof sharedValue === 'number' && Number.isFinite(sharedValue)) {
+      merged['L_' + base] = sharedValue;
+      merged['R_' + base] = sharedValue;
+    }
+    ['L_', 'R_'].forEach(side => {
+      const key = side + base;
+      const value = incomingSettings[key];
+      if (typeof value === 'number' && Number.isFinite(value)) merged[key] = value;
+    });
+  });
+  ['spinePitch', 'neckPitch'].forEach(key => {
+    const value = incomingSettings[key];
+    if (typeof value === 'number' && Number.isFinite(value)) merged[key] = value;
+  });
+  return merged;
+}
+
+async function loadSettings() {
+  try {
+    const response = await fetch('./model/motion_settings.json');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const settings = await response.json();
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      throw new Error('motion_settings.json の形式が不正です');
+    }
+    return settings;
+  } catch (error) {
+    showStatus('motion_settings.json を読み込めません。初期値で起動します', true);
+    console.error('関節設定の読み込みに失敗しました', error);
+    return {};
+  }
+}
+
+RAW_SETTINGS = await loadSettings();
+for (const [motionName, values] of Object.entries(RAW_SETTINGS)) {
+  if (values && typeof values === 'object') ALL_SETTINGS[motionName] = normalizeSetting(values);
+}
+for (const storageKey of [LOCAL_SETTINGS_KEY, SHARED_SETTINGS_KEY]) {
+  try {
+    const savedJson = localStorage.getItem(storageKey);
+    if (!savedJson) continue;
+    const localSettings = JSON.parse(savedJson);
+    if (!localSettings || typeof localSettings !== 'object' || Array.isArray(localSettings)) {
+      throw new Error(`${storageKey} の形式が不正です`);
+    }
+    for (const [motionName, values] of Object.entries(localSettings)) {
+      if (values && typeof values === 'object' && !Array.isArray(values)) {
+        ALL_SETTINGS[motionName] = mergeSetting(ALL_SETTINGS[motionName] || { ...DEFAULT_VALS }, values);
+      }
+    }
+  } catch (error) {
+    showStatus('保存済みの関節設定を読み込めませんでした', true);
+    console.error(`${storageKey} の読み込みに失敗しました`, error);
+  }
+}
+
+function getSetting(name) {
+  if (!ALL_SETTINGS[name]) ALL_SETTINGS[name] = { ...DEFAULT_VALS };
+  return ALL_SETTINGS[name];
+}
+
+function saveLocalSettings() {
+  try {
+    const serialized = JSON.stringify(ALL_SETTINGS);
+    localStorage.setItem(LOCAL_SETTINGS_KEY, serialized);
+    localStorage.setItem(SHARED_SETTINGS_KEY, serialized);
+  } catch (error) {
+    showStatus('⚠️ 自動保存に失敗しました（ブラウザー容量を確認してください）', true);
+    console.error('関節設定の自動保存に失敗しました', error);
+  }
+}
+
+const wrap = document.getElementById('canvas-wrap');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, wrap.clientWidth / Math.max(1, wrap.clientHeight), 0.1, 1000);
+camera.position.set(0, 13.5, 24);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+wrap.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 11.5, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.update();
+scene.add(new THREE.AmbientLight(0xffffff, 1.85));
+const directionalLight = new THREE.DirectionalLight(0xfff8ee, 1.4);
+directionalLight.position.set(8, 22, 16);
+scene.add(directionalLight);
+scene.add(new THREE.GridHelper(20, 20, 0x4a5568, 0x2d3748));
+
+let meshObj = null;
+let mixer = null;
+let curAction = null;
+let currentMotionName = '';
+let isPaused = false;
+let isLoop = true;
+let mBones = new Map();
+let mRest = new Map();
+let mRestPos = new Map();
+let rawFbxData = new Map();
+let clipMap = new Map();
+let morphDict = {};
+let morphInfluences = null;
+let targetMorphs = {};
+let activeExpression = 'neutral';
+
+function resetSkeletonToRest() {
+  if (!meshObj) return;
+  mBones.forEach((bone, key) => {
+    const restQuaternion = mRest.get(key);
+    const restPosition = mRestPos.get(key);
+    if (restQuaternion) bone.quaternion.copy(restQuaternion);
+    if (restPosition) bone.position.copy(restPosition);
+  });
+  meshObj.updateMatrixWorld(true);
+}
+
+function buildClip(name) {
+  const data = rawFbxData.get(name);
+  if (!data) return null;
+  const { clip, fRest, fPRest } = data;
+  const s = getSetting(name);
+
+  const qShldL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.L_shoulderFwd, s.L_shoulderY));
+  const qShldR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.R_shoulderFwd, -s.R_shoulderY));
+  const qArmL = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.L_armTwist, s.L_forward, s.L_spread));
+  const qArmR = new THREE.Quaternion().setFromEuler(new THREE.Euler(-s.R_armTwist, -s.R_forward, -s.R_spread));
+  const qElbL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.L_elbowBend, 0));
+  const qElbR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.R_elbowBend, 0));
+  const qWstL = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.L_wristTwist, 0, s.L_wristBend));
+  const qWstR = new THREE.Quaternion().setFromEuler(new THREE.Euler(-s.R_wristTwist, 0, -s.R_wristBend));
+  const qFngL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -s.L_fingerCurl));
+  const qFngR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, s.R_fingerCurl));
+  const qThmL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.L_thumbCurl, -s.L_thumbCurl * 0.5));
+  const qThmR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.R_thumbCurl, s.R_thumbCurl * 0.5));
+  const qSpine = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.spinePitch, 0, 0));
+  const qNeck = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.neckPitch, 0, 0));
+
+  const tracks = [];
+  const qA = new THREE.Quaternion(), qD = new THREE.Quaternion(), qT = new THREE.Quaternion(), qP = new THREE.Quaternion(), qPI = new THREE.Quaternion();
+
+  clip.tracks.forEach(t => {
+    const isQuat = t.name.endsWith('.quaternion');
+    const isPos = t.name.endsWith('.position');
+    const k = t.name.substring(0, t.name.lastIndexOf('.')).split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+
+    if (k === 'jaw' || k === '顎' || k === 'lefteye' || k === 'righteye') return;
+
+    const tb = mBones.get(k);
+    if (!tb) return;
+
+    if (isPos && k === 'hips') {
+      const basePos = (mRestPos.get(k) || tb.position).clone();
+      const fbxBaseY = t.values[1] || 1;
+      const pVals = new Float32Array(t.values.length);
+      for (let i = 0; i < t.values.length; i += 3) {
+        pVals[i] = basePos.x;
+        pVals[i + 1] = basePos.y + (t.values[i + 1] - fbxBaseY) * 0.06;
+        pVals[i + 2] = basePos.z;
+      }
+      tracks.push(new THREE.VectorKeyframeTrack(tb.name + '.position', t.times, pVals));
+      return;
+    }
+
+    if (!isQuat) return;
+    const fr = fRest.get(k), fpr = fPRest.get(k), mr = mRest.get(k);
+    if (!fr || !fpr || !mr) return;
+    if (tb.parent) tb.parent.getWorldQuaternion(qP); else qP.identity();
+    qPI.copy(qP).invert();
+    const vals = new Float32Array(t.values.length), frInv = fr.clone().invert();
+
+    const isLeftFinger4 = /^lefthand(index|middle|ring|pinky)[123]$/.test(k);
+    const isRightFinger4 = /^righthand(index|middle|ring|pinky)[123]$/.test(k);
+    const isLeftThumb = /^lefthandthumb[123]$/.test(k);
+    const isRightThumb = /^righthandthumb[123]$/.test(k);
+
+    for (let i = 0; i < t.values.length; i += 4) {
+      qA.set(t.values[i], t.values[i + 1], t.values[i + 2], t.values[i + 3]);
+      qD.copy(fpr).multiply(qA).multiply(frInv);
+      qT.copy(qPI).multiply(qD).multiply(mr);
+
+      if (k === 'leftshoulder') qT.multiply(qShldL);
+      else if (k === 'rightshoulder') qT.multiply(qShldR);
+      else if (k === 'leftarm') qT.multiply(qArmL);
+      else if (k === 'rightarm') qT.multiply(qArmR);
+      else if (k === 'leftforearm') qT.multiply(qElbL);
+      else if (k === 'rightforearm') qT.multiply(qElbR);
+      else if (k === 'lefthand') qT.multiply(qWstL);
+      else if (k === 'righthand') qT.multiply(qWstR);
+      else if (isLeftFinger4) qT.multiply(qFngL);
+      else if (isRightFinger4) qT.multiply(qFngR);
+      else if (isLeftThumb) qT.multiply(qThmL);
+      else if (isRightThumb) qT.multiply(qThmR);
+      else if (k === 'spine' || k === 'spine2') qT.multiply(qSpine);
+      else if (k === 'neck') qT.multiply(qNeck);
+
+      vals[i] = qT.x; vals[i + 1] = qT.y; vals[i + 2] = qT.z; vals[i + 3] = qT.w;
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(tb.name + '.quaternion', t.times, vals));
+  });
+  return new THREE.AnimationClip(name, clip.duration, tracks);
+}
+
+function rebuildAndHotSwap(name, preserveTime = true) {
+  if (!mixer || !rawFbxData.has(name)) return;
+  const prevTime = preserveTime && curAction ? curAction.time : 0;
+  mixer.stopAllAction();
+  const oldClip = clipMap.get(name);
+  if (oldClip) mixer.uncacheClip(oldClip);
+
+  resetSkeletonToRest();
+  const newClip = buildClip(name);
+  if (!newClip) return;
+  clipMap.set(name, newClip);
+
+  const nextAct = mixer.clipAction(newClip);
+  nextAct.setLoop(isLoop ? THREE.LoopRepeat : THREE.LoopOnce, isLoop ? Infinity : 1);
+  nextAct.clampWhenFinished = !isLoop;
+  nextAct.enabled = true;
+  nextAct.setEffectiveWeight(1.0);
+  nextAct.setEffectiveTimeScale(1.0);
+  nextAct.reset();
+  nextAct.time = Math.min(prevTime, Math.max(0, newClip.duration - 0.001));
+  nextAct.play();
+  nextAct.paused = isPaused;
+  curAction = nextAct;
+  mixer.update(0);
+  updateTimeline();
+}
+
+const motionChips = document.getElementById('motion-chips');
+const expressionChips = document.getElementById('expression-chips');
+function createMotionChips() {
+  MOTION_FILES.forEach(motion => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chip';
+    button.textContent = motion.name;
+    button.dataset.motion = motion.name;
+    button.disabled = true;
+    button.addEventListener('click', () => selectMotion(motion.name));
+    motionChips.appendChild(button);
+  });
+}
+createMotionChips();
+
+function selectMotion(name) {
+  if (!rawFbxData.has(name)) return;
+  currentMotionName = name;
+  isPaused = false;
+  document.getElementById('current-motion').textContent = name;
+  motionChips.querySelectorAll('.chip').forEach(button => {
+    button.classList.toggle('active', button.dataset.motion === name);
+  });
+  syncSlidersToMotion(name);
+  rebuildAndHotSwap(name, false);
+  updatePlayButton();
+}
+
+const sliderInputs = {};
+const sliderLabels = {};
+function createSliderRow(container, key, label, min, max, step, sideClass = '') {
+  const row = document.createElement('div');
+  row.className = `slider-row ${sideClass}`;
+  const header = document.createElement('div');
+  header.className = 'slider-header';
+  const labelElement = document.createElement('span');
+  labelElement.textContent = label;
+  const valueElement = document.createElement('span');
+  valueElement.className = 'slider-value';
+  valueElement.textContent = '0.00';
+  header.append(labelElement, valueElement);
+
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = '0';
+  input.setAttribute('aria-label', label);
+  row.append(header, input);
+  container.appendChild(row);
+  sliderInputs[key] = input;
+  sliderLabels[key] = valueElement;
+
+  input.addEventListener('input', () => {
+    if (!currentMotionName) return;
+    const setting = getSetting(currentMotionName);
+    setting[key] = Number(input.value);
+    valueElement.textContent = setting[key].toFixed(2);
+    saveLocalSettings();
+    rebuildAndHotSwap(currentMotionName);
+  });
+}
+
+ARM_PARAMS.forEach(param => {
+  createSliderRow(document.getElementById('joint-left'), 'L_' + param.base, param.label, param.min, param.max, param.step);
+  createSliderRow(document.getElementById('joint-right'), 'R_' + param.base, param.label, param.min, param.max, param.step, 'right-column');
+});
+CENTER_PARAMS.forEach(param => {
+  createSliderRow(document.getElementById('joint-center'), param.key, param.label, param.min, param.max, param.step);
+});
+
+function syncSlidersToMotion(name) {
+  const settings = getSetting(name);
+  Object.keys(sliderInputs).forEach(key => {
+    const value = Number(settings[key] ?? DEFAULT_VALS[key] ?? 0);
+    sliderInputs[key].value = String(value);
+    sliderLabels[key].textContent = value.toFixed(2);
+  });
+}
+
+document.querySelectorAll('[data-joint-tab]').forEach(button => {
+  button.addEventListener('click', () => {
+    document.querySelectorAll('[data-joint-tab]').forEach(tab => tab.classList.toggle('active', tab === button));
+    document.querySelectorAll('.joint-column').forEach(column => {
+      column.classList.toggle('active', column.id === `joint-${button.dataset.jointTab}`);
+    });
+  });
+});
+
+document.getElementById('mirror-l2r').addEventListener('click', () => {
+  if (!currentMotionName) return;
+  const settings = getSetting(currentMotionName);
+  ARM_PARAMS.forEach(param => { settings['R_' + param.base] = settings['L_' + param.base]; });
+  syncSlidersToMotion(currentMotionName);
+  saveLocalSettings();
+  rebuildAndHotSwap(currentMotionName);
+  showStatus('左腕の設定を右腕へコピーしました');
+});
+document.getElementById('mirror-r2l').addEventListener('click', () => {
+  if (!currentMotionName) return;
+  const settings = getSetting(currentMotionName);
+  ARM_PARAMS.forEach(param => { settings['L_' + param.base] = settings['R_' + param.base]; });
+  syncSlidersToMotion(currentMotionName);
+  saveLocalSettings();
+  rebuildAndHotSwap(currentMotionName);
+  showStatus('右腕の設定を左腕へコピーしました');
+});
+document.getElementById('reset-motion').addEventListener('click', () => {
+  if (!currentMotionName) return;
+  ALL_SETTINGS[currentMotionName] = { ...DEFAULT_VALS };
+  syncSlidersToMotion(currentMotionName);
+  saveLocalSettings();
+  rebuildAndHotSwap(currentMotionName);
+  showStatus(`「${currentMotionName}」を初期値に戻しました`);
+});
+
+function applyMorphLike(keywords, weight) {
+  for (const exactKey of keywords) {
+    if (morphDict[exactKey] !== undefined) {
+      targetMorphs[exactKey] = weight;
+      return true;
+    }
+  }
+  const matchedKey = Object.keys(morphDict).find(key => keywords.some(keyword => key.includes(keyword)));
+  if (!matchedKey) return false;
+  targetMorphs[matchedKey] = weight;
+  return true;
+}
+
+function setExpressionPreset(preset) {
+  activeExpression = preset;
+  expressionChips.querySelectorAll('.chip').forEach(button => {
+    button.classList.toggle('active', button.dataset.expression === preset);
+  });
+  Object.keys(morphDict).forEach(key => { targetMorphs[key] = 0; });
+
+  let matched = true;
+  if (preset === 'neutral') {
+    applyMorphLike(['ん', 'むっ', '口角上げ', 'にこり'], 0.14);
+  } else if (preset === 'smile') {
+    matched = applyMorphLike(['にっこり', '微笑', '笑顔', '笑い'], 0.58);
+    applyMorphLike(['上', '喜び'], 0.22);
+    applyMorphLike(['にやり', '口角上げ'], 0.25);
+  } else if (preset === 'happy') {
+    matched = applyMorphLike(['笑い', 'にっこり', '笑顔'], 0.88);
+    applyMorphLike(['わーい', '喜び', '上'], 0.45);
+  } else if (preset === 'gentle') {
+    matched = applyMorphLike(['にっこり', '微笑', '和み'], 0.52);
+    applyMorphLike(['伏し目', 'ジト目', '半目'], 0.32);
+  } else if (preset === 'shy' || preset === 'embarrassed') {
+    matched = applyMorphLike(['困る', '困り'], preset === 'shy' ? 0.5 : 0.68);
+    applyMorphLike(['伏し目', '半目'], 0.4);
+    applyMorphLike(['照れ', '赤面', '頬染め', 'ほっぺ'], 0.5);
+  } else if (preset === 'sad') {
+    matched = applyMorphLike(['哀しい', '悲しみ', '悲しい'], 0.85);
+    applyMorphLike(['困る', '困り'], 0.62);
+    applyMorphLike(['涙', 'うるみ'], 0.55);
+  } else if (preset === 'angry') {
+    matched = applyMorphLike(['怒り', '怒る', '真面目', 'キリッ'], 0.88);
+    applyMorphLike(['ジト目', '睨み'], 0.5);
+  } else if (preset === 'serious') {
+    matched = applyMorphLike(['キリッ', '真面目', '怒り'], 0.45);
+    applyMorphLike(['ジト目', '半目'], 0.22);
+  } else if (preset === 'surprise') {
+    matched = applyMorphLike(['びっくり', '見開き', '驚き'], 0.85);
+    applyMorphLike(['お'], 0.35);
+  } else if (preset === 'sleep') {
+    matched = applyMorphLike(['まばたき', '笑い'], 0.95);
+    applyMorphLike(['穏やか', 'にっこり'], 0.25);
+  }
+  if (!matched && preset !== 'neutral') showStatus('このモデルに対応する表情モーフがありません');
+}
+
+EXPRESSION_PRESETS.forEach(preset => {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'chip';
+  button.textContent = preset.label;
+  button.dataset.expression = preset.id;
+  button.addEventListener('click', () => setExpressionPreset(preset.id));
+  expressionChips.appendChild(button);
+});
+
+const playPauseButton = document.getElementById('play-pause');
+const seekSlider = document.getElementById('seek-slider');
+const timeLabel = document.getElementById('time-label');
+const loopCheckbox = document.getElementById('loop-checkbox');
+
+function updatePlayButton() {
+  playPauseButton.textContent = isPaused ? '▶ 再生' : '⏸ 一時停止';
+}
+
+function updateTimeline() {
+  if (!curAction) {
+    timeLabel.textContent = '0.00 / 0.00 秒';
+    seekSlider.value = '0';
+    return;
+  }
+  const duration = curAction.getClip().duration || 0;
+  const time = Math.max(0, Math.min(curAction.time, duration));
+  if (duration > 0) seekSlider.value = String(Math.round((time / duration) * 1000));
+  timeLabel.textContent = `${time.toFixed(2)} / ${duration.toFixed(2)} 秒`;
+  if (!isLoop && !isPaused && duration > 0 && time >= duration - 0.001) {
+    isPaused = true;
+    curAction.paused = true;
+    updatePlayButton();
+  }
+}
+
+playPauseButton.addEventListener('click', () => {
+  if (!curAction) return;
+  const duration = curAction.getClip().duration || 0;
+  if (isPaused && !isLoop && curAction.time >= duration - 0.001) {
+    curAction.reset();
+    curAction.setLoop(THREE.LoopOnce, 1);
+    curAction.clampWhenFinished = true;
+    curAction.play();
+  }
+  isPaused = !isPaused;
+  curAction.paused = isPaused;
+  updatePlayButton();
+});
+seekSlider.addEventListener('input', () => {
+  if (!curAction) return;
+  isPaused = true;
+  curAction.paused = true;
+  const duration = curAction.getClip().duration || 0;
+  curAction.time = Math.min((Number(seekSlider.value) / 1000) * duration, Math.max(0, duration - 0.001));
+  mixer.update(0);
+  updatePlayButton();
+  updateTimeline();
+});
+document.getElementById('restart').addEventListener('click', () => {
+  if (!curAction) return;
+  isPaused = true;
+  curAction.paused = true;
+  curAction.time = 0;
+  mixer.update(0);
+  updatePlayButton();
+  updateTimeline();
+});
+loopCheckbox.addEventListener('change', () => {
+  isLoop = loopCheckbox.checked;
+  if (curAction) {
+    curAction.setLoop(isLoop ? THREE.LoopRepeat : THREE.LoopOnce, isLoop ? Infinity : 1);
+    curAction.clampWhenFinished = !isLoop;
+  }
+});
+
+document.getElementById('copy-json').addEventListener('click', async () => {
+  const json = JSON.stringify(ALL_SETTINGS, null, 2);
+  try {
+    if (!navigator.clipboard || !window.isSecureContext) throw new Error('Clipboard API unavailable');
+    await navigator.clipboard.writeText(json);
+    showStatus('✅ ALL_SETTINGS をコピーしました');
+  } catch (error) {
+    const textarea = document.createElement('textarea');
+    textarea.value = json;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const copied = document.execCommand('copy');
+    textarea.remove();
+    if (copied) showStatus('✅ ALL_SETTINGS をコピーしました');
+    else showStatus('コピーできませんでした。JSONダウンロードをお使いください', true);
+  }
+});
+document.getElementById('download-json').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(ALL_SETTINGS, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'motion_settings.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  showStatus('✅ motion_settings.json をダウンロードしました');
+});
+
+const cameraY = document.getElementById('camera-y');
+const cameraZ = document.getElementById('camera-z');
+const cameraPan = document.getElementById('camera-pan');
+function bindCameraSlider(input, output, update) {
+  const render = () => {
+    const value = Number(input.value);
+    output.value = value.toFixed(1);
+    update(value);
+  };
+  input.addEventListener('input', render);
+  render();
+}
+bindCameraSlider(cameraY, document.getElementById('camera-y-value'), value => {
+  camera.position.y = value;
+  controls.update();
+});
+bindCameraSlider(cameraZ, document.getElementById('camera-z-value'), value => {
+  camera.position.z = value;
+  controls.update();
+});
+bindCameraSlider(cameraPan, document.getElementById('camera-pan-value'), value => {
+  controls.target.x = value;
+  camera.position.x = value;
+  controls.update();
+});
+const backgroundToggle = document.getElementById('background-toggle');
+const sceneBackground = document.getElementById('scene-background');
+backgroundToggle.addEventListener('change', () => {
+  sceneBackground.classList.toggle('hidden', !backgroundToggle.checked);
+});
+const backgroundDarkness = document.getElementById('background-darkness');
+backgroundDarkness.addEventListener('input', () => {
+  const value = Number(backgroundDarkness.value);
+  document.getElementById('background-dimmer').style.opacity = String(value);
+  document.getElementById('background-darkness-value').value = value.toFixed(2);
+});
+
+const tunerPanel = document.getElementById('tuner-panel');
+const panelToggle = document.getElementById('panel-toggle');
+function setPanelOpen(open) {
+  tunerPanel.classList.toggle('open', open);
+  panelToggle.setAttribute('aria-expanded', String(open));
+}
+panelToggle.addEventListener('click', () => setPanelOpen(!tunerPanel.classList.contains('open')));
+document.getElementById('panel-close').addEventListener('click', () => setPanelOpen(false));
+
+async function initializeModel() {
+  const mmdLoader = new MMDLoader();
+  const fbxLoader = new FBXLoader();
+  meshObj = await mmdLoader.loadAsync(MODEL_FILE);
+  scene.add(meshObj);
+  if (meshObj.geometry?.iks) meshObj.geometry.iks = [];
+
+  meshObj.updateMatrixWorld(true);
+  meshObj.traverse(object => {
+    if (!object.isBone) return;
+    object.name = object.name.replace(/:/g, '');
+    const key = object.name.replace(/^mixamorig\d*/i, '').toLowerCase();
+    mBones.set(key, object);
+    const restQuaternion = new THREE.Quaternion();
+    object.getWorldQuaternion(restQuaternion);
+    mRest.set(key, restQuaternion);
+    mRestPos.set(key, object.position.clone());
+  });
+  if (meshObj.morphTargetDictionary) {
+    morphDict = meshObj.morphTargetDictionary;
+    morphInfluences = meshObj.morphTargetInfluences;
+  }
+  mixer = new THREE.AnimationMixer(meshObj);
+
+  await Promise.all(MOTION_FILES.map(async item => {
+    const fbxPath = item.file.startsWith('model/') ? item.file : 'model/' + item.file;
+    const fbx = await fbxLoader.loadAsync(fbxPath);
+    const clip = fbx.animations[0];
+    if (!clip) throw new Error(`${item.name} にアニメーションクリップがありません`);
+    fbx.updateMatrixWorld(true);
+    const fRest = new Map(), fPRest = new Map();
+    fbx.traverse(object => {
+      if (!object.isBone) return;
+      const key = object.name.split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+      const worldQuaternion = new THREE.Quaternion();
+      object.getWorldQuaternion(worldQuaternion);
+      fRest.set(key, worldQuaternion);
+      const parentQuaternion = new THREE.Quaternion();
+      if (object.parent) object.parent.getWorldQuaternion(parentQuaternion);
+      fPRest.set(key, parentQuaternion);
+    });
+    rawFbxData.set(item.name, { clip, fRest, fPRest });
+    clipMap.set(item.name, buildClip(item.name));
+  }));
+
+  motionChips.querySelectorAll('button').forEach(button => { button.disabled = false; });
+  document.getElementById('play-pause').disabled = false;
+  document.getElementById('restart').disabled = false;
+  seekSlider.disabled = false;
+  selectMotion(MOTION_FILES[0].name);
+  showStatus('モデルとモーションを読み込みました');
+}
+
+const clock = new THREE.Clock();
+function animate() {
+  requestAnimationFrame(animate);
+  const delta = Math.min(clock.getDelta(), 0.05);
+  controls.update();
+  if (mixer) {
+    mixer.update(isPaused ? 0 : delta);
+    if (morphInfluences && morphDict) {
+      Object.entries(targetMorphs).forEach(([name, target]) => {
+        const index = morphDict[name];
+        if (index !== undefined) morphInfluences[index] += (target - morphInfluences[index]) * 0.2;
+      });
+    }
+    updateTimeline();
+  }
+  renderer.render(scene, camera);
+}
+animate();
+
+const resizeObserver = new ResizeObserver(() => {
+  const width = Math.max(1, wrap.clientWidth);
+  const height = Math.max(1, wrap.clientHeight);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setSize(width, height);
+});
+resizeObserver.observe(wrap);
+
+initializeModel().catch(error => {
+  showLoadError(`3Dモデルまたはモーションを読み込めませんでした。\n${error.message || error}`, error);
+});
+</script>
+</body>
+</html>
