@@ -85,6 +85,7 @@ html = r'''<!DOCTYPE html>
 
   #game-frame {
     position: relative;
+    --keyboard-offset: 0px;
     width: 100%;
     height: 100dvh;
     max-width: 100%;
@@ -101,6 +102,9 @@ html = r'''<!DOCTYPE html>
       border-radius: 36px;
       border: 2px solid rgba(255, 255, 255, 0.14);
     }
+  }
+  @media (max-width: 519px) {
+    #chat-input { font-size: 16px; }
   }
   #bg-layer {
     position: absolute; inset: 0;
@@ -296,14 +300,14 @@ html = r'''<!DOCTYPE html>
 
   #bubble-wrap {
     position: absolute;
-    bottom: calc(env(safe-area-inset-bottom, 12px) + 64px);
+    bottom: calc(env(safe-area-inset-bottom, 12px) + 64px + var(--keyboard-offset, 0px));
     left: 50%;
     transform: translateX(-50%) translateY(8px);
     width: 90%;
     pointer-events: none;
     z-index: 15;
     opacity: 0;
-    transition: opacity 0.25s ease, transform 0.25s ease;
+    transition: opacity 0.25s ease, transform 0.25s ease, bottom 0.18s ease-out;
   }
   #bubble-wrap.show {
     opacity: 1;
@@ -322,6 +326,13 @@ html = r'''<!DOCTYPE html>
     line-height: 1.65;
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
     border: 1px solid rgba(255, 255, 255, 0.9);
+  }
+  #bubble-wrap.keyboard-open #bubble {
+    max-height: 19dvh;
+    overflow-y: auto;
+    padding: 8px 11px;
+    font-size: 12px;
+    line-height: 1.4;
   }
   #speaker-row {
     display: flex; align-items: center; justify-content: space-between;
@@ -367,13 +378,14 @@ html = r'''<!DOCTYPE html>
 
   #companion-dock {
     position: absolute;
-    bottom: calc(env(safe-area-inset-bottom, 10px) + 10px);
+    bottom: calc(env(safe-area-inset-bottom, 10px) + 10px + var(--keyboard-offset, 0px));
     left: 10px;
     right: 10px;
     z-index: 20;
     display: flex;
     flex-direction: column;
     gap: 6px;
+    transition: bottom 0.18s ease-out;
   }
 
   .topic-chip {
@@ -701,6 +713,7 @@ html = r'''<!DOCTYPE html>
     border: 1px solid rgba(255,255,255,0.2);
     background: #2d3748; color: #fff; font-size: 11.5px; font-weight: 600; cursor: pointer;
   }
+  .dbg-action-link { display: block; text-align: center; text-decoration: none; }
   .dbg-save-btn { background: #2f855a; border-color: #38a169; }
   .dbg-warn-btn { background: #9b2c2c; border-color: #c53030; }
   .dbg-status-text { font-size: 10.5px; color: #68d391; text-align: center; min-height: 14px; }
@@ -839,6 +852,9 @@ html = r'''<!DOCTYPE html>
       </div>
 
       <div class="dbg-pane" id="pane-joint">
+        <div class="dbg-btn-row">
+          <a class="dbg-action-btn dbg-action-link" href="../joint-tuner.html">🎛 関節調整専用画面を開く</a>
+        </div>
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
           <span class="dbg-sec-title">対象: <span id="joint-target-name">通常待機</span></span>
           <div style="display:flex; gap:4px;">
@@ -2028,6 +2044,11 @@ function getAspect() {
 }
 
 const camera = new THREE.PerspectiveCamera(35, getAspect(), 0.1, 1000);
+const KEYBOARD_CAMERA_Y_SHIFT = 1.6;
+const KEYBOARD_CAMERA_Z_SHIFT = 3.2;
+let keyboardCameraProgress = 0;
+let keyboardOffset = 0;
+let keyboardOpen = false;
 
 let localView = {};
 try {
@@ -2064,8 +2085,10 @@ if (mergedView.parts) {
 function applyFixedCamera(camY, camZ) {
   const safeY = (Number.isFinite(camY) && camY >= 0 && camY <= 25) ? camY : 11.4;
   const safeZ = (Number.isFinite(camZ) && camZ >= 5 && camZ <= 32) ? camZ : 15.2;
-  camera.position.set(0, safeY + 0.35, safeZ);
-  camera.lookAt(0, safeY, 0);
+  const keyboardY = KEYBOARD_CAMERA_Y_SHIFT * keyboardCameraProgress;
+  const keyboardZ = KEYBOARD_CAMERA_Z_SHIFT * keyboardCameraProgress;
+  camera.position.set(0, safeY + keyboardY + 0.35, safeZ + keyboardZ);
+  camera.lookAt(0, safeY + keyboardY, 0);
   camera.updateMatrixWorld(true);
 }
 applyFixedCamera(DEFAULT_CAM_Y, DEFAULT_CAM_Z);
@@ -2158,6 +2181,31 @@ for (const [mName, cfg] of Object.entries(RAW_SETTINGS)) {
   if (cfg.spinePitch !== undefined) res.spinePitch = cfg.spinePitch;
   if (cfg.neckPitch !== undefined) res.neckPitch = cfg.neckPitch;
   ALL_SETTINGS[mName] = res;
+}
+
+const SHARED_MOTION_SETTINGS_KEY = 'rafal_motion_settings_v1';
+try {
+  const savedJson = localStorage.getItem(SHARED_MOTION_SETTINGS_KEY);
+  if (savedJson) {
+    const savedSettings = JSON.parse(savedJson);
+    if (!savedSettings || typeof savedSettings !== 'object' || Array.isArray(savedSettings)) {
+      throw new Error('保存データの形式が不正です');
+    }
+    const settingKeys = Object.keys(DEFAULT_VALS);
+    for (const [motionName, values] of Object.entries(savedSettings)) {
+      if (!Object.prototype.hasOwnProperty.call(ALL_SETTINGS, motionName)) continue;
+      if (!values || typeof values !== 'object' || Array.isArray(values)) continue;
+      const merged = { ...ALL_SETTINGS[motionName] };
+      settingKeys.forEach(key => {
+        if (typeof values[key] === 'number' && Number.isFinite(values[key])) {
+          merged[key] = values[key];
+        }
+      });
+      ALL_SETTINGS[motionName] = merged;
+    }
+  }
+} catch (error) {
+  console.error('共有関節設定の読み込みに失敗しました。埋め込み設定を使用します。', error);
 }
 
 function getSetting(name) {
@@ -2603,6 +2651,7 @@ function hideSpeechBubble() {
 
 bubbleWrap.addEventListener('click', (e) => {
   e.stopPropagation();
+  if (keyboardOpen) return;
   hideSpeechBubble();
 });
 
@@ -2754,14 +2803,47 @@ setInterval(fetchTokyoWeather, 30 * 60 * 1000);
 
 const chatInput = document.getElementById('chat-input');
 const chatSendBtn = document.getElementById('chat-send-btn');
+const gameFrame = document.getElementById('game-frame');
 const giftToggleBtn = document.getElementById('gift-toggle-btn');
 const giftPopover = document.getElementById('gift-popover');
 const aiSettingsBtn = document.getElementById('ai-settings-btn');
 const aiSettingsModal = document.getElementById('ai-settings-modal');
 
+function updateKeyboardViewport() {
+  const viewport = window.visualViewport;
+  const measuredOffset = viewport
+    ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
+    : 0;
+  keyboardOpen = measuredOffset > 100 && document.activeElement === chatInput;
+  keyboardOffset = keyboardOpen ? measuredOffset : 0;
+  gameFrame.style.setProperty('--keyboard-offset', `${keyboardOffset}px`);
+  gameFrame.classList.toggle('keyboard-open', keyboardOpen);
+  bubbleWrap.classList.toggle('keyboard-open', keyboardOpen);
+}
+
+let keyboardViewportFrame = 0;
+function scheduleKeyboardViewportUpdate() {
+  if (keyboardViewportFrame) return;
+  keyboardViewportFrame = requestAnimationFrame(() => {
+    keyboardViewportFrame = 0;
+    updateKeyboardViewport();
+  });
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', scheduleKeyboardViewportUpdate);
+  window.visualViewport.addEventListener('scroll', scheduleKeyboardViewportUpdate);
+}
+window.addEventListener('resize', scheduleKeyboardViewportUpdate);
+window.addEventListener('orientationchange', scheduleKeyboardViewportUpdate);
+chatInput.addEventListener('focus', scheduleKeyboardViewportUpdate);
+chatInput.addEventListener('blur', scheduleKeyboardViewportUpdate);
+updateKeyboardViewport();
+
 function sendUserMessage(rawText) {
   const msg = (rawText || '').trim();
   if (!msg) return;
+  const keepKeyboardOpen = keyboardOpen || document.activeElement === chatInput;
   chatInput.value = '';
   giftPopover.classList.remove('open');
 
@@ -2782,7 +2864,12 @@ function sendUserMessage(rawText) {
       allowMemory: true
     }
   );
-  setTimeout(() => chatInput.focus(), 50);
+  const refocusInput = () => {
+    chatInput.focus({ preventScroll: true });
+    scheduleKeyboardViewportUpdate();
+  };
+  if (keepKeyboardOpen) refocusInput();
+  else setTimeout(refocusInput, 50);
 }
 
 chatSendBtn.onclick = () => sendUserMessage(chatInput.value);
@@ -3845,6 +3932,16 @@ let blinkTimer = 2.5, blinkPhase = 0, doubleBlinkQueued = false;
   requestAnimationFrame(anim);
   const dt = Math.min(clock.getDelta(), 0.05);
 
+  const cameraKeyboardTarget = keyboardOpen ? 1 : 0;
+  if (Math.abs(cameraKeyboardTarget - keyboardCameraProgress) > 0.001) {
+    const ease = 1 - Math.exp(-dt * 4.5);
+    keyboardCameraProgress += (cameraKeyboardTarget - keyboardCameraProgress) * ease;
+    if (Math.abs(cameraKeyboardTarget - keyboardCameraProgress) < 0.001) {
+      keyboardCameraProgress = cameraKeyboardTarget;
+    }
+    applyFixedCamera(parseFloat(inpCamY.value), parseFloat(inpCamZ.value));
+  }
+
   if (mixer) {
     mixer.update(dt);
     currentLookAtWeight += (targetLookAtWeight - currentLookAtWeight) * 0.08;
@@ -3947,8 +4044,14 @@ def sync_root_index(current_html):
     if os.path.exists(root_index):
         if not os.path.exists("../index_backup.html"):
             shutil.copy2(root_index, "../index_backup.html")
-        root_html = current_html.replace('"rafal_mixamo.pmx"', '"model/rafal_mixamo.pmx"')
+        root_model = os.path.join("model", model_file).replace(os.sep, "/")
+        root_html = current_html.replace(
+            f"const MODEL_FILE = {json.dumps(model_file)};",
+            f"const MODEL_FILE = {json.dumps(root_model)};",
+            1
+        )
         root_html = root_html.replace("url('../bg.png')", "url('./bg.png')")
+        root_html = root_html.replace('href="../joint-tuner.html"', 'href="./joint-tuner.html"')
         with open(root_index, "w", encoding="utf-8") as f:
             f.write(root_html)
 
