@@ -103,9 +103,6 @@ html = r'''<!DOCTYPE html>
       border: 2px solid rgba(255, 255, 255, 0.14);
     }
   }
-  @media (max-width: 519px) {
-    #chat-input { font-size: 16px; }
-  }
   #bg-layer {
     position: absolute; inset: 0;
     background-image: __BG_CSS__;
@@ -424,6 +421,9 @@ html = r'''<!DOCTYPE html>
     font-size: 12.5px;
   }
   #chat-input::placeholder { color: #a0aec0; }
+  @media (max-width: 519px) {
+    #chat-input { font-size: 16px; }
+  }
 
   .dock-icon-btn {
     border: 1px solid rgba(255, 255, 255, 0.18);
