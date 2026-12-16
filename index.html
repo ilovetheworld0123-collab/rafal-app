@@ -1,4 +1,68 @@
-<!DOCTYPE html>
+import glob, json, os, shutil, webbrowser, threading, urllib.request, urllib.error
+from http.server import HTTPServer, SimpleHTTPRequestHandler
+
+os.chdir(os.path.dirname(os.path.abspath(__file__)))
+
+pmx_list = glob.glob("*_mixamo.pmx")
+char_pmx = [p for p in pmx_list if "rafal" in p.lower() or "ラファウ" in p]
+model_file = char_pmx[0] if char_pmx else (pmx_list[0] if pmx_list else None)
+
+if not model_file:
+    print("エラー: *_mixamo.pmx が見つかりません")
+    exit(1)
+
+motions = [{"name": os.path.splitext(f)[0], "file": f} for f in sorted(glob.glob("*.fbx"))]
+
+saved_settings = {}
+if os.path.exists("motion_settings.json"):
+    with open("motion_settings.json", "r", encoding="utf-8") as f:
+        saved_settings = json.load(f)
+
+saved_view_settings = {}
+if os.path.exists("app_settings.json"):
+    with open("app_settings.json", "r", encoding="utf-8") as f:
+        saved_view_settings = json.load(f)
+
+saved_memories = []
+if os.path.exists("memories.json"):
+    try:
+        with open("memories.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, list):
+                saved_memories = data
+    except Exception:
+        saved_memories = []
+
+saved_chat_logs = []
+if os.path.exists("chat_logs.json"):
+    try:
+        with open("chat_logs.json", "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, list):
+                saved_chat_logs = data[-1000:]
+    except Exception:
+        saved_chat_logs = []
+
+def load_server_api_keys():
+    keys = []
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        for part in env_key.split(","):
+            if part.strip():
+                keys.append(part.strip())
+    for candidate in ("api_key.txt", "../api_key.txt"):
+        if os.path.exists(candidate):
+            with open(candidate, "r", encoding="utf-8") as f:
+                for line in f:
+                    k = line.strip()
+                    if k and k not in keys:
+                        keys.append(k)
+    return keys[:3]
+
+SERVER_API_KEYS = load_server_api_keys()
+bg_path = "../bg.png" if os.path.exists("../bg.png") else ("bg.png" if os.path.exists("bg.png") else "")
+
+html = r'''<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
@@ -23,7 +87,9 @@
     position: relative;
     width: 100%;
     height: 100dvh;
-    max-width: calc(100dvh * (9 / 19.5));
+    max-width: 100%;
+    border-radius: 0;
+    border: none;
     overflow: hidden;
     background-color: #161b28;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.85);
@@ -36,10 +102,9 @@
       border: 2px solid rgba(255, 255, 255, 0.14);
     }
   }
-
   #bg-layer {
     position: absolute; inset: 0;
-    background-image: url('../bg.png');
+    background-image: __BG_CSS__;
     background-size: auto 104%;
     background-position: 46% center;
     background-repeat: no-repeat;
@@ -207,6 +272,26 @@
   .top-pill-btn:active { transform: scale(0.94); }
   .top-pill-btn.active {
     background: #3182ce; border-color: #90cdf4; color: #fff;
+  }
+
+  @media (max-width: 519px), (min-width: 520px) and (max-height: 900px) {
+    #clock-badge {
+      top: calc(env(safe-area-inset-top, 12px) + 8px);
+      left: 6px;
+      max-width: 32%;
+      padding: 4px 6px;
+      font-size: 9px;
+      gap: 2px;
+    }
+    #top-right-btns {
+      top: calc(env(safe-area-inset-top, 12px) + 8px);
+      right: 6px;
+      gap: 2px;
+    }
+    .top-pill-btn {
+      padding: 4px;
+      font-size: 8.5px;
+    }
   }
 
   #bubble-wrap {
@@ -894,13 +979,13 @@ function showError(msg) {
 window.addEventListener('error', (e) => showError(e.message));
 window.addEventListener('unhandledrejection', (e) => showError(String(e.reason)));
 
-const MODEL_FILE = "model/rafal_mixamo.pmx";
-const MOTION_FILES = [{"name": "\u3042\u304f\u3073", "file": "\u3042\u304f\u3073.fbx"}, {"name": "\u5b09\u3057\u3044", "file": "\u5b09\u3057\u3044.fbx"}, {"name": "\u5f37\u304f\u9837\u304f", "file": "\u5f37\u304f\u9837\u304f.fbx"}, {"name": "\u6012\u308b", "file": "\u6012\u308b.fbx"}, {"name": "\u601d\u8003", "file": "\u601d\u8003.fbx"}, {"name": "\u60b2\u3057\u3044", "file": "\u60b2\u3057\u3044.fbx"}, {"name": "\u614c\u3066\u308b", "file": "\u614c\u3066\u308b.fbx"}, {"name": "\u7167\u308c\u308b", "file": "\u7167\u308c\u308b.fbx"}, {"name": "\u71b1\u5f01", "file": "\u71b1\u5f01.fbx"}, {"name": "\u901a\u5e38\u5f85\u6a5f", "file": "\u901a\u5e38\u5f85\u6a5f.fbx"}, {"name": "\u9837\u304d", "file": "\u9837\u304d.fbx"}, {"name": "\u98df\u3079\u308b\u30fb\u98f2\u3080", "file": "\u98df\u3079\u308b\u30fb\u98f2\u3080.fbx"}, {"name": "\u9996\u3092\u632f\u308b", "file": "\u9996\u3092\u632f\u308b.fbx"}];
-const RAW_SETTINGS = {"Acknowledging": {"L_shoulderY": 0.12, "R_shoulderY": 0.12, "L_shoulderFwd": 0.4, "R_shoulderFwd": 0.4, "L_spread": 0.36, "R_spread": 0.36, "L_forward": 0.36, "R_forward": 0.36, "L_armTwist": 0.12, "R_armTwist": 0.12, "L_elbowBend": -0.6, "R_elbowBend": -0.6, "L_wristBend": -0.36, "R_wristBend": -0.36, "L_wristTwist": -0.06, "R_wristTwist": -0.06, "L_fingerCurl": 0.8, "R_fingerCurl": 0.8, "L_thumbCurl": -0.5, "R_thumbCurl": -0.5, "spinePitch": 0, "neckPitch": -0.1}, "Dice Idle": {"L_shoulderY": -0.02, "R_shoulderY": -0.02, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.56, "R_spread": 0.56, "L_forward": -0.5, "R_forward": -0.5, "L_armTwist": 0.02, "R_armTwist": 0.02, "L_elbowBend": 0.46, "R_elbowBend": 0.46, "L_wristBend": 0.06, "R_wristBend": 0.06, "L_wristTwist": 0.3, "R_wristTwist": 0.3, "L_fingerCurl": 0.8, "R_fingerCurl": 0.8, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": -0.22}, "Male Standing Pose": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Pointing": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0.04, "R_shoulderFwd": 0.04, "L_spread": 0.62, "R_spread": 0.62, "L_forward": -0.06, "R_forward": -0.06, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": -0.5, "R_thumbCurl": -0.5, "spinePitch": 0, "neckPitch": 0}, "Seated Idle": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0.1, "neckPitch": 0}, "Shaking Head No": {"L_shoulderY": 0.16, "R_shoulderY": 0.16, "L_shoulderFwd": 0.4, "R_shoulderFwd": 0.4, "L_spread": 0.26, "R_spread": 0.26, "L_forward": 0.14, "R_forward": 0.14, "L_armTwist": 0.02, "R_armTwist": 0.02, "L_elbowBend": -0.6, "R_elbowBend": -0.6, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Shrugging": {"L_shoulderY": 0.02, "R_shoulderY": 0.02, "L_shoulderFwd": -0.4, "R_shoulderFwd": -0.4, "L_spread": 1.1, "R_spread": 1.1, "L_forward": 0.08, "R_forward": 0.08, "L_armTwist": -0.02, "R_armTwist": -0.02, "L_elbowBend": -0.58, "R_elbowBend": -0.58, "L_wristBend": 0.6, "R_wristBend": 0.6, "L_wristTwist": 0.14, "R_wristTwist": 0.14, "L_fingerCurl": 0.5, "R_fingerCurl": 0.5, "L_thumbCurl": 0.12, "R_thumbCurl": 0.12, "spinePitch": 0.1, "neckPitch": 0}, "Sitting Idle": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Sitting": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.88, "R_spread": 0.88, "L_forward": 0.26, "R_forward": 0.26, "L_armTwist": 0.02, "R_armTwist": 0.02, "L_elbowBend": 0.1, "R_elbowBend": 0.1, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Thinking": {"L_shoulderY": 0.04, "R_shoulderY": 0.04, "L_shoulderFwd": 0.18, "R_shoulderFwd": 0.18, "L_spread": 0.82, "R_spread": 0.82, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0.6, "R_armTwist": 0.6, "L_elbowBend": -0.22, "R_elbowBend": -0.22, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0.48, "R_wristTwist": 0.48, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": -0.02, "neckPitch": 0}, "Thoughtful Head Shake": {"L_shoulderY": 0.08, "R_shoulderY": 0.08, "L_shoulderFwd": 0.4, "R_shoulderFwd": 0.4, "L_spread": 0.42, "R_spread": 0.42, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0.08, "R_armTwist": 0.08, "L_elbowBend": 0.06, "R_elbowBend": 0.06, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Warrior Idle": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0.4, "R_shoulderFwd": 0.4, "L_spread": 0.32, "R_spread": 0.32, "L_forward": 0.12, "R_forward": 0.12, "L_armTwist": 0.08, "R_armTwist": 0.08, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Writing": {"L_shoulderY": 0.14, "R_shoulderY": 0.14, "L_shoulderFwd": 0.04, "R_shoulderFwd": 0.04, "L_spread": 0.48, "R_spread": 0.48, "L_forward": 0.12, "R_forward": 0.12, "L_armTwist": 0.04, "R_armTwist": 0.04, "L_elbowBend": -0.02, "R_elbowBend": -0.02, "L_wristBend": -0.22, "R_wristBend": -0.22, "L_wristTwist": -0.12, "R_wristTwist": -0.12, "L_fingerCurl": 0.18, "R_fingerCurl": 0.18, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Yawn": {"L_shoulderY": 0.16, "R_shoulderY": 0.16, "L_shoulderFwd": 0.28, "R_shoulderFwd": 0.28, "L_spread": 0.4, "R_spread": 0.4, "L_forward": 0.12, "R_forward": 0.12, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": -0.54, "R_elbowBend": -0.54, "L_wristBend": -0.4, "R_wristBend": -0.4, "L_wristTwist": -0.26, "R_wristTwist": -0.26, "L_fingerCurl": 0.8, "R_fingerCurl": 0.8, "L_thumbCurl": -0.5, "R_thumbCurl": -0.5, "spinePitch": 0, "neckPitch": 0}, "\u3042\u304f\u3073": {"L_shoulderY": 0.2, "R_shoulderY": 0.2, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": -0.48, "R_wristBend": 0, "L_wristTwist": 1.13, "R_wristTwist": 0, "L_fingerCurl": 1.2, "R_fingerCurl": 1.15, "L_thumbCurl": 0.55, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u5b09\u3057\u3044": {"L_shoulderY": 0.2, "R_shoulderY": 0.14, "L_shoulderFwd": 0.19, "R_shoulderFwd": 0.19, "L_spread": 0.49, "R_spread": 0.48, "L_forward": 0.06, "R_forward": -0.12, "L_armTwist": -1.09, "R_armTwist": 0.66, "L_elbowBend": 1.2, "R_elbowBend": 1.2, "L_wristBend": -1, "R_wristBend": -1, "L_wristTwist": 0.01, "R_wristTwist": 0.01, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u5f37\u304f\u9837\u304f": {"L_shoulderY": 0.08, "R_shoulderY": 0.09, "L_shoulderFwd": 0.14, "R_shoulderFwd": 0, "L_spread": 0.59, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u6012\u308b": {"L_shoulderY": 0.32, "R_shoulderY": 0.34, "L_shoulderFwd": 0.02, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u601d\u8003": {"L_shoulderY": 0.15, "R_shoulderY": 0.01, "L_shoulderFwd": 0.08, "R_shoulderFwd": 0.49, "L_spread": 0.39, "R_spread": -0.08, "L_forward": -0.14, "R_forward": 0.01, "L_armTwist": 0, "R_armTwist": 0.29, "L_elbowBend": 0, "R_elbowBend": 0.03, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u60b2\u3057\u3044": {"L_shoulderY": 0.17, "R_shoulderY": 0.18, "L_shoulderFwd": 0.35, "R_shoulderFwd": 0.23, "L_spread": 0.21, "R_spread": 0.29, "L_forward": 0.02, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": -0.18, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u62cd\u624b": {"L_shoulderY": 0.6, "R_shoulderY": 0.22, "L_shoulderFwd": 0.04, "R_shoulderFwd": 0, "L_spread": 1.08, "R_spread": 0.62, "L_forward": -1, "R_forward": -1, "L_armTwist": -0.62, "R_armTwist": 0.25, "L_elbowBend": -0.15, "R_elbowBend": 0.61, "L_wristBend": -0.04, "R_wristBend": -0.06, "L_wristTwist": -0.77, "R_wristTwist": -0.55, "L_fingerCurl": -0.08, "R_fingerCurl": -0.15, "L_thumbCurl": 0.4, "R_thumbCurl": 0.35, "spinePitch": 0, "neckPitch": 0.3}, "\u7167\u308c\u308b": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u71b1\u5f01": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0.17, "R_shoulderFwd": 0.39, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u901a\u5e38\u5f85\u6a5f": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u9837\u304d": {"L_shoulderY": 0.17, "R_shoulderY": 0.18, "L_shoulderFwd": 0.6, "R_shoulderFwd": 0, "L_spread": 0.12, "R_spread": -0.1, "L_forward": 0.08, "R_forward": 0.04, "L_armTwist": -0.46, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u98df\u3079\u308b\u30fb\u98f2\u3080": {"L_shoulderY": 0.22, "R_shoulderY": 0, "L_shoulderFwd": 0.15, "R_shoulderFwd": 0, "L_spread": 0.18, "R_spread": 0.62, "L_forward": 0.09, "R_forward": 0.04, "L_armTwist": -1.37, "R_armTwist": 0, "L_elbowBend": -0.56, "R_elbowBend": 0, "L_wristBend": 1, "R_wristBend": 0, "L_wristTwist": -1.5, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0.06, "neckPitch": -0.04}, "\u9996\u3092\u632f\u308b": {"L_shoulderY": 0.1, "R_shoulderY": 0.06, "L_shoulderFwd": 0.19, "R_shoulderFwd": 0, "L_spread": 0.35, "R_spread": 0.12, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "\u614c\u3066\u308b": {"L_shoulderY": 0, "R_shoulderY": 0, "L_shoulderFwd": 0, "R_shoulderFwd": 0, "L_spread": 0.62, "R_spread": 0.62, "L_forward": 0.04, "R_forward": 0.04, "L_armTwist": 0, "R_armTwist": 0, "L_elbowBend": 0, "R_elbowBend": 0, "L_wristBend": 0, "R_wristBend": 0, "L_wristTwist": 0, "R_wristTwist": 0, "L_fingerCurl": 0, "R_fingerCurl": 0, "L_thumbCurl": 0, "R_thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}};
-const SERVER_VIEW_SETTINGS = {"camY": 9.1, "camZ": 15.4, "bgX": 46, "bgZ": 104, "idleSpd": 0.42, "parts": {"head": {"y": 2.4749847866292347, "x": -0.1457038888121859, "r": 0.9}, "cheek": {"y": 0.6131588845775193, "x": -0.6786218823458245, "r": 0.6}, "shoulder": {"y": -0.5386941138678165, "x": 1.0286078566805028, "r": 0.85}, "chest": {"y": 0.8101503559262926, "x": -0.015648716508357127, "r": 1.4}, "stomach": {"y": 0.7080018239824791, "x": 0.008595541686959751, "r": 0.9}, "groin": {"y": -0.2972009602711966, "x": -0.033955342161956316, "r": 0.95}}};
-const SERVER_MEMORIES = [{"id": "mem_1797394072033_7ko4", "text": "相手はトマトが嫌いである", "date": "12/16 13:07", "pinned": false, "source": "auto"}, {"id": "mem_1797394108235_orme", "text": "相手はポトフを食べることに同意した。", "date": "12/16 13:08", "pinned": false, "source": "auto"}, {"id": "mem_1797394509512_y3dq", "text": "相手が僕に対して「大好きだよ」と言った。", "date": "12/16 13:15", "pinned": false, "source": "auto"}, {"id": "mem_1797394675831_xna8", "text": "相手が僕の作ったポトフを美味しいと喜んでくれた。", "date": "12/16 13:17", "pinned": false, "source": "auto"}, {"id": "mem_1797394682704_cn37", "text": "相手が僕の作ったポトフを完食し、美味しかったと伝えてくれた。", "date": "12/16 13:18", "pinned": false, "source": "auto"}, {"id": "mem_1797394797362_9e6p", "text": "お姉さんと一緒にアップルパイを食べることにした。", "date": "12/16 13:19", "pinned": false, "source": "auto"}, {"id": "mem_1797395101371_hfg9", "text": "12/16 13:25 現在、お姉さんと一緒にアップルパイを食べている", "date": "12/16 13:25 (訂正)", "pinned": false, "source": "auto"}, {"id": "mem_1797395130988_j262", "text": "お姉さんと一緒にアップルパイを食べた", "date": "12/16 13:25", "pinned": false, "source": "auto"}];
-const SERVER_CHAT_LOGS = [];
-const SERVER_KEY_COUNT = 0;
+const MODEL_FILE = __MODEL__;
+const MOTION_FILES = __MOTIONS__;
+const RAW_SETTINGS = __SETTINGS__;
+const SERVER_VIEW_SETTINGS = __VIEW_SETTINGS__;
+const SERVER_MEMORIES = __MEMORIES__;
+const SERVER_CHAT_LOGS = __CHAT_LOGS__;
+const SERVER_KEY_COUNT = __SERVER_KEY_COUNT__;
 
 const DEFAULT_MODEL_NAME = 'gemini-3.1-flash-lite';
 const MAX_AUTO_MEMORIES = 24;
@@ -3709,8 +3794,11 @@ mmdLoader.load(MODEL_FILE, (mesh) => {
 
     let loaded = 0;
     MOTION_FILES.forEach(item => {
+      const fbxPath = item.file.startsWith('model/') || !MODEL_FILE.startsWith('model/')
+        ? item.file
+        : `model/${item.file}`;
       fbxLoader.load(
-        item.file,
+        fbxPath,
         (fbx) => {
           try {
             const clip = fbx.animations[0];
@@ -3840,4 +3928,119 @@ const ro = new ResizeObserver(() => {
 ro.observe(container);
 </script>
 </body>
-</html>
+</html>'''
+
+bg_css = f"url('{bg_path}')" if bg_path else "linear-gradient(180deg, #1b2030 0%, #2b3248 100%)"
+html = (
+    html.replace("__MODEL__", json.dumps(model_file))
+        .replace("__MOTIONS__", json.dumps(motions))
+        .replace("__SETTINGS__", json.dumps(saved_settings))
+        .replace("__VIEW_SETTINGS__", json.dumps(saved_view_settings))
+        .replace("__MEMORIES__", json.dumps(saved_memories, ensure_ascii=False))
+        .replace("__CHAT_LOGS__", json.dumps(saved_chat_logs[-1000:], ensure_ascii=False))
+        .replace("__BG_CSS__", bg_css)
+        .replace("__SERVER_KEY_COUNT__", str(len(SERVER_API_KEYS)))
+)
+
+def sync_root_index(current_html):
+    root_index = "../index.html"
+    if os.path.exists(root_index):
+        if not os.path.exists("../index_backup.html"):
+            shutil.copy2(root_index, "../index_backup.html")
+        root_html = current_html.replace('"rafal_mixamo.pmx"', '"model/rafal_mixamo.pmx"')
+        root_html = root_html.replace("url('../bg.png')", "url('./bg.png')")
+        with open(root_index, "w", encoding="utf-8") as f:
+            f.write(root_html)
+
+with open("app.html", "w", encoding="utf-8") as f:
+    f.write(html)
+sync_root_index(html)
+
+class AppHandler(SimpleHTTPRequestHandler):
+    def do_POST(self):
+        if self.path in ("/save_settings", "/save_all_settings"):
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if "motions" in body:
+                with open("model/motion_settings.json", "w", encoding="utf-8") as f:
+                    json.dump(body["motions"], f, ensure_ascii=False, indent=2)
+            else:
+                with open("model/motion_settings.json", "w", encoding="utf-8") as f:
+                    json.dump(body, f, ensure_ascii=False, indent=2)
+            if "view" in body:
+                with open("model/app_settings.json", "w", encoding="utf-8") as f:
+                    json.dump(body["view"], f, ensure_ascii=False, indent=2)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+        elif self.path == "/save_chat_logs":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(body, list):
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b"Expected a JSON array")
+                return
+            with open("chat_logs.json", "w", encoding="utf-8") as f:
+                json.dump(body[-1000:], f, ensure_ascii=False, indent=2)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+        elif self.path == "/save_memories":
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            if isinstance(body, list):
+                with open("model/memories.json", "w", encoding="utf-8") as f:
+                    json.dump(body, f, ensure_ascii=False, indent=2)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"OK")
+        elif self.path == "/api/gemini":
+            if not SERVER_API_KEYS:
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(b'{"error":"no server api key"}')
+                return
+            length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(length).decode("utf-8"))
+            model_name = body.get("model", "gemini-3.1-flash-lite")
+            contents_data = body.get("contents")
+            if not contents_data:
+                prompt_text = body.get("prompt", "")
+                contents_data = [{"role": "user", "parts": [{"text": prompt_text}]}]
+            payload = json.dumps({
+                "contents": contents_data,
+                "generationConfig": {
+                    "temperature": 0.85,
+                    "maxOutputTokens": 280,
+                    "responseMimeType": "application/json",
+                    "thinkingConfig": {"thinkingBudget": 0}
+                }
+            }).encode("utf-8")
+            last_err = None
+            for k in SERVER_API_KEYS:
+                api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={k}"
+                req = urllib.request.Request(api_url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=12) as resp:
+                        res_data = json.loads(resp.read().decode("utf-8"))
+                        text_out = res_data.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"text": text_out}, ensure_ascii=False).encode("utf-8"))
+                        return
+                except Exception as ex:
+                    last_err = ex
+            self.send_response(502)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps({"error": str(last_err)}, ensure_ascii=False).encode("utf-8"))
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+print("app.html を生成しました！起動します...")
+threading.Timer(1.0, lambda: webbrowser.open("http://localhost:8091/model/app.html")).start()
+os.chdir("..")
+HTTPServer(("0.0.0.0", 8091), AppHandler).serve_forever()
