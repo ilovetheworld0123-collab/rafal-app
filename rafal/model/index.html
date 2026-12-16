@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8"><title>Joint & Hand Motion Tuner</title>
+<style>
+body{margin:0;overflow:hidden;background:#1e1e24;font-family:sans-serif}
+#ui{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;background:rgba(0,0,0,.7);padding:10px 14px;border-radius:12px;max-width:92vw}
+button{padding:7px 12px;border:none;border-radius:7px;cursor:pointer;background:#4a5568;color:#fff;font-size:12px}
+button.active{background:#3182ce;font-weight:bold}
+#status{position:fixed;top:14px;left:14px;color:#fff;background:rgba(0,0,0,.65);padding:6px 12px;border-radius:6px;font-size:12px}
+#tweak{position:fixed;top:14px;right:14px;color:#fff;background:rgba(15,18,24,.85);backdrop-filter:blur(6px);padding:12px 14px;border-radius:12px;font-size:11px;display:flex;flex-direction:column;gap:8px;width:280px;max-height:78vh;overflow-y:auto;border:1px solid #333}
+#tweakTitle{font-weight:bold;color:#63b3ed;font-size:13px;border-bottom:1px solid #4a5568;padding-bottom:5px;display:flex;justify-content:space-between;align-items:center}
+.sec{background:rgba(255,255,255,.05);padding:8px;border-radius:8px;display:flex;flex-direction:column;gap:6px}
+.sec-h{font-weight:bold;color:#a0aec0;font-size:11px;margin-bottom:2px}
+label{display:flex;align-items:center;justify-content:space-between;gap:6px}
+label span.lbl{width:82px;flex-shrink:0}
+input[type=range]{flex:1;accent-color:#4299e1;cursor:pointer}
+.val{width:36px;text-align:right;font-family:monospace;color:#cbd5e0}
+.btn-row{display:flex;gap:6px;margin-top:2px}
+#saveBtn{flex:1;background:#38a169;font-weight:bold;padding:8px}
+#saveBtn:hover{background:#2f855a}
+#resetBtn{background:#718096;padding:8px}
+</style>
+<script type="importmap">{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<div id="status">読込中...</div>
+<div id="tweak">
+  <div id="tweakTitle"><span id="curName">調整中: -</span></div>
+
+  <div class="sec">
+    <div class="sec-h">▼ 肩・上腕・ひじ</div>
+    <label><span class="lbl">肩の上下</span><input type="range" data-k="shoulderY" min="-0.4" max="0.4" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">肩の前後</span><input type="range" data-k="shoulderFwd" min="-0.4" max="0.4" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">腕の開き</span><input type="range" data-k="spread" min="0.1" max="1.1" step="0.02"><span class="val">0.62</span></label>
+    <label><span class="lbl">腕の前後</span><input type="range" data-k="forward" min="-0.5" max="0.5" step="0.02"><span class="val">0.04</span></label>
+    <label><span class="lbl">腕のひねり</span><input type="range" data-k="armTwist" min="-0.6" max="0.6" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">ひじの曲げ</span><input type="range" data-k="elbowBend" min="-0.6" max="0.6" step="0.02"><span class="val">0.00</span></label>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">▼ 手首・指</div>
+    <label><span class="lbl">手首の返し</span><input type="range" data-k="wristBend" min="-0.6" max="0.6" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">手首のひねり</span><input type="range" data-k="wristTwist" min="-0.6" max="0.6" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">4本指の握り</span><input type="range" data-k="fingerCurl" min="-0.4" max="0.8" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">親指の曲げ</span><input type="range" data-k="thumbCurl" min="-0.5" max="0.7" step="0.02"><span class="val">0.00</span></label>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">▼ 体幹・頭</div>
+    <label><span class="lbl">背骨の傾き</span><input type="range" data-k="spinePitch" min="-0.4" max="0.4" step="0.02"><span class="val">0.00</span></label>
+    <label><span class="lbl">首の傾き</span><input type="range" data-k="neckPitch" min="-0.4" max="0.4" step="0.02"><span class="val">0.00</span></label>
+  </div>
+
+  <div class="btn-row">
+    <button id="resetBtn">初期値</button>
+    <button id="saveBtn">設定を保存 (JSON)</button>
+  </div>
+</div>
+<div id="ui"></div>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {MMDLoader} from 'three/addons/loaders/MMDLoader.js';
+import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
+
+const MODEL_FILE = "rafal_mixamo.pmx";
+const MOTION_FILES = [{"name": "Acknowledging", "file": "Acknowledging.fbx"}, {"name": "Dice Idle", "file": "Dice Idle.fbx"}, {"name": "Male Standing Pose", "file": "Male Standing Pose.fbx"}, {"name": "Pointing", "file": "Pointing.fbx"}, {"name": "Seated Idle", "file": "Seated Idle.fbx"}, {"name": "Shaking Head No", "file": "Shaking Head No.fbx"}, {"name": "Shrugging", "file": "Shrugging.fbx"}, {"name": "Sitting Idle", "file": "Sitting Idle.fbx"}, {"name": "Sitting", "file": "Sitting.fbx"}, {"name": "Thinking", "file": "Thinking.fbx"}, {"name": "Thoughtful Head Shake", "file": "Thoughtful Head Shake.fbx"}, {"name": "Warrior Idle", "file": "Warrior Idle.fbx"}, {"name": "Writing", "file": "Writing.fbx"}, {"name": "Yawn", "file": "Yawn.fbx"}];
+const SETTINGS = {"Acknowledging": {"shoulderY": 0.12, "shoulderFwd": 0.4, "spread": 0.36, "forward": 0.36, "armTwist": 0.12, "elbowBend": -0.6, "wristBend": -0.36, "wristTwist": -0.06, "fingerCurl": 0.8, "thumbCurl": -0.5, "spinePitch": 0, "neckPitch": -0.1}};
+
+const DEFAULT_VALS = {
+  shoulderY: 0.0, shoulderFwd: 0.0,
+  spread: 0.62, forward: 0.04, armTwist: 0.0, elbowBend: 0.0,
+  wristBend: 0.0, wristTwist: 0.0, fingerCurl: 0.0, thumbCurl: 0.0,
+  spinePitch: 0.0, neckPitch: 0.0
+};
+
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x22252a);
+const camera = new THREE.PerspectiveCamera(45, innerWidth/innerHeight, 0.1, 1000); camera.position.set(0, 12, 28);
+const renderer = new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth, innerHeight); document.body.appendChild(renderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement); controls.target.set(0, 10, 0); controls.update();
+scene.add(new THREE.AmbientLight(0xffffff, 1.8));
+const dl = new THREE.DirectionalLight(0xffffff, 1.5); dl.position.set(10, 20, 15); scene.add(dl);
+scene.add(new THREE.GridHelper(30, 30, 0x555555, 0x333333));
+
+const mmdLoader = new MMDLoader(), fbxLoader = new FBXLoader();
+const statusEl = document.getElementById('status'), uiEl = document.getElementById('ui'), curNameEl = document.getElementById('curName');
+const sliders = [...document.querySelectorAll('#tweak input[type=range]')];
+
+let mixer = null, curAct = null, curIdx = 0;
+const rawClips = [];
+let mBones = new Map(), mRest = new Map(), meshObj = null;
+
+function getSetting(name) {
+  if (!SETTINGS[name]) SETTINGS[name] = { ...DEFAULT_VALS };
+  else SETTINGS[name] = { ...DEFAULT_VALS, ...SETTINGS[name] };
+  return SETTINGS[name];
+}
+
+function syncUI(name) {
+  const s = getSetting(name);
+  curNameEl.textContent = `個別調整: ${name}`;
+  sliders.forEach(sl => {
+    const k = sl.dataset.k;
+    sl.value = s[k];
+    sl.nextElementSibling.textContent = Number(s[k]).toFixed(2);
+  });
+}
+
+function buildClip(idx) {
+  const {name, clip, fRest, fPRest} = rawClips[idx];
+  const s = getSetting(name);
+
+  // 各関節の追加オフセットクォータニオン
+  const qShldL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.shoulderFwd, s.shoulderY));
+  const qShldR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.shoulderFwd, -s.shoulderY));
+  const qArmL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.armTwist, s.forward, s.spread));
+  const qArmR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(-s.armTwist, -s.forward, -s.spread));
+  const qElbL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.elbowBend, 0));
+  const qElbR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.elbowBend, 0));
+  const qWstL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.wristTwist, 0, s.wristBend));
+  const qWstR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(-s.wristTwist, 0, -s.wristBend));
+  const qFngL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -s.fingerCurl));
+  const qFngR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, s.fingerCurl));
+  const qThmL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.thumbCurl, -s.thumbCurl * 0.5));
+  const qThmR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.thumbCurl, s.thumbCurl * 0.5));
+  const qSpine = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.spinePitch, 0, 0));
+  const qNeck  = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.neckPitch, 0, 0));
+
+  const tracks = [];
+  const qA = new THREE.Quaternion(), qD = new THREE.Quaternion(), qT = new THREE.Quaternion(), qP = new THREE.Quaternion(), qPI = new THREE.Quaternion();
+
+  clip.tracks.forEach(t => {
+    const isQuat = t.name.endsWith('.quaternion');
+    const isPos = t.name.endsWith('.position');
+    const k = t.name.substring(0, t.name.lastIndexOf('.')).split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+    const tb = mBones.get(k);
+    if (!tb) return;
+
+    if (isPos && k === 'hips') {
+      const basePos = tb.position.clone();
+      const fbxBaseY = t.values[1] || 1;
+      const pVals = new Float32Array(t.values.length);
+      for (let i = 0; i < t.values.length; i += 3) {
+        pVals[i] = basePos.x;
+        pVals[i+1] = basePos.y + (t.values[i+1] - fbxBaseY) * 0.12;
+        pVals[i+2] = basePos.z;
+      }
+      tracks.push(new THREE.VectorKeyframeTrack(tb.name + '.position', t.times, pVals));
+      return;
+    }
+
+    if (!isQuat) return;
+    const fr = fRest.get(k), fpr = fPRest.get(k), mr = mRest.get(k);
+    if (!fr || !fpr || !mr) return;
+    if (tb.parent) tb.parent.getWorldQuaternion(qP); else qP.identity();
+    qPI.copy(qP).invert();
+    const vals = new Float32Array(t.values.length), frInv = fr.clone().invert();
+
+    const isLeftFinger4 = /^lefthand(index|middle|ring|pinky)[123]$/.test(k);
+    const isRightFinger4 = /^righthand(index|middle|ring|pinky)[123]$/.test(k);
+    const isLeftThumb = /^lefthandthumb[123]$/.test(k);
+    const isRightThumb = /^righthandthumb[123]$/.test(k);
+
+    for (let i = 0; i < t.values.length; i += 4) {
+      qA.set(t.values[i], t.values[i+1], t.values[i+2], t.values[i+3]);
+      qD.copy(fpr).multiply(qA).multiply(frInv);
+      qT.copy(qPI).multiply(qD).multiply(mr);
+
+      if (k === 'leftshoulder') qT.multiply(qShldL);
+      else if (k === 'rightshoulder') qT.multiply(qShldR);
+      else if (k === 'leftarm') qT.multiply(qArmL);
+      else if (k === 'rightarm') qT.multiply(qArmR);
+      else if (k === 'leftforearm') qT.multiply(qElbL);
+      else if (k === 'rightforearm') qT.multiply(qElbR);
+      else if (k === 'lefthand') qT.multiply(qWstL);
+      else if (k === 'righthand') qT.multiply(qWstR);
+      else if (isLeftFinger4) qT.multiply(qFngL);
+      else if (isRightFinger4) qT.multiply(qFngR);
+      else if (isLeftThumb) qT.multiply(qThmL);
+      else if (isRightThumb) qT.multiply(qThmR);
+      else if (k === 'spine' || k === 'spine2') qT.multiply(qSpine);
+      else if (k === 'neck') qT.multiply(qNeck);
+
+      vals[i] = qT.x; vals[i+1] = qT.y; vals[i+2] = qT.z; vals[i+3] = qT.w;
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(tb.name + '.quaternion', t.times, vals));
+  });
+  return new THREE.AnimationClip(name, clip.duration, tracks);
+}
+
+function applyAndPlay(idx, keepTime = false) {
+  if (!rawClips[idx]) return;
+  curIdx = idx;
+  const name = rawClips[idx].name;
+  syncUI(name);
+
+  const t = (keepTime && curAct) ? curAct.time : 0;
+  mixer.stopAllAction();
+  mixer.uncacheRoot(meshObj);
+  const act = mixer.clipAction(buildClip(idx));
+  act.time = t;
+  act.play();
+  curAct = act;
+}
+
+sliders.forEach(sl => {
+  sl.oninput = () => {
+    if (!rawClips[curIdx]) return;
+    const name = rawClips[curIdx].name;
+    const s = getSetting(name);
+    s[sl.dataset.k] = parseFloat(sl.value);
+    applyAndPlay(curIdx, true);
+  };
+});
+
+document.getElementById('resetBtn').onclick = () => {
+  if (!rawClips[curIdx]) return;
+  const name = rawClips[curIdx].name;
+  SETTINGS[name] = { ...DEFAULT_VALS };
+  applyAndPlay(curIdx, true);
+};
+
+document.getElementById('saveBtn').onclick = async () => {
+  const res = await fetch('/save', { method: 'POST', body: JSON.stringify(SETTINGS, null, 2) });
+  if (res.ok) {
+    const btn = document.getElementById('saveBtn');
+    btn.textContent = '保存完了！';
+    setTimeout(() => btn.textContent = '設定を保存 (JSON)', 1800);
+  }
+};
+
+mmdLoader.load(MODEL_FILE, (mesh) => {
+  meshObj = mesh;
+  scene.add(mesh);
+  if (mesh.geometry?.iks) mesh.geometry.iks = [];
+  mesh.updateMatrixWorld(true);
+  mesh.traverse(o => {
+    if (o.isBone) {
+      o.name = o.name.replace(/:/g, '');
+      const k = o.name.replace(/^mixamorig\d*/i, '').toLowerCase();
+      mBones.set(k, o);
+      const q = new THREE.Quaternion(); o.getWorldQuaternion(q); mRest.set(k, q);
+    }
+  });
+  mixer = new THREE.AnimationMixer(mesh);
+
+  let loaded = 0;
+  MOTION_FILES.forEach((item, idx) => {
+    fbxLoader.load(item.file, (fbx) => {
+      const clip = fbx.animations[0];
+      fbx.updateMatrixWorld(true);
+      const fRest = new Map(), fPRest = new Map();
+      fbx.traverse(o => {
+        if (o.isBone) {
+          const k = o.name.split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+          const q = new THREE.Quaternion(); o.getWorldQuaternion(q); fRest.set(k, q);
+          const pq = new THREE.Quaternion(); if (o.parent) o.parent.getWorldQuaternion(pq); fPRest.set(k, pq);
+        }
+      });
+      rawClips[idx] = {name: item.name, clip, fRest, fPRest};
+
+      const btn = document.createElement('button'); btn.textContent = item.name;
+      btn.onclick = () => {
+        document.querySelectorAll('#ui button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        applyAndPlay(idx, false);
+      };
+      uiEl.appendChild(btn);
+      if (++loaded === MOTION_FILES.length) {
+        statusEl.textContent = `準備完了 (${loaded}本 / 関節・指調整対応)`;
+        uiEl.firstChild?.click();
+      }
+    });
+  });
+});
+
+const clock = new THREE.Clock();
+(function anim(){
+  requestAnimationFrame(anim);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  if (mixer) mixer.update(dt);
+  renderer.render(scene, camera);
+})();
+addEventListener('resize', () => { camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+</script></body></html>

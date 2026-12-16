@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <title>Auto Motion Viewer</title>
+  <style>
+    body { margin: 0; overflow: hidden; background: #1e1e24; font-family: sans-serif; }
+    #ui {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+      background: rgba(0, 0, 0, 0.65); padding: 10px 16px; border-radius: 12px; max-width: 90vw;
+    }
+    button {
+      padding: 8px 14px; border: none; border-radius: 8px; cursor: pointer;
+      background: #4a5568; color: white; font-size: 13px;
+    }
+    button:hover { background: #718096; }
+    button.active { background: #3182ce; font-weight: bold; }
+    #status {
+      position: fixed; top: 16px; left: 16px; color: #fff;
+      background: rgba(0,0,0,0.65); padding: 6px 12px; border-radius: 6px; font-size: 13px;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="status">読み込み中...</div>
+  <div id="ui"></div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { MMDLoader } from 'three/addons/loaders/MMDLoader.js';
+    import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+    const MODEL_FILE = "model/rafal_mixamo.pmx";
+    const MOTION_FILES = [{"name": "Acknowledging", "file": "model/Acknowledging.fbx"}, {"name": "Dice Idle", "file": "model/Dice Idle.fbx"}, {"name": "Male Standing Pose", "file": "model/Male Standing Pose.fbx"}, {"name": "Pointing", "file": "model/Pointing.fbx"}, {"name": "Seated Idle", "file": "model/Seated Idle.fbx"}, {"name": "Shaking Head No", "file": "model/Shaking Head No.fbx"}, {"name": "Shrugging", "file": "model/Shrugging.fbx"}, {"name": "Sitting Idle (1)", "file": "model/Sitting Idle (1).fbx"}, {"name": "Sitting Idle", "file": "model/Sitting Idle.fbx"}, {"name": "Sitting", "file": "model/Sitting.fbx"}, {"name": "Thinking", "file": "model/Thinking.fbx"}, {"name": "Thoughtful Head Shake", "file": "model/Thoughtful Head Shake.fbx"}, {"name": "Warrior Idle", "file": "model/Warrior Idle.fbx"}, {"name": "Writing", "file": "model/Writing.fbx"}, {"name": "Yawn", "file": "model/Yawn.fbx"}];
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x22252a);
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+    camera.position.set(0, 12, 28);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 10, 0);
+    controls.update();
+
+    scene.add(new THREE.AmbientLight(0xffffff, 1.8));
+    const dirLight = new THREE.DirectionalLight(0xffffff, 1.5);
+    dirLight.position.set(10, 20, 15);
+    scene.add(dirLight);
+    scene.add(new THREE.GridHelper(30, 30, 0x555555, 0x333333));
+
+    const mmdLoader = new MMDLoader();
+    const fbxLoader = new FBXLoader();
+    const statusEl = document.getElementById('status');
+    const uiEl = document.getElementById('ui');
+
+    let mixer = null;
+    let currentAction = null;
+    const actions = [];
+
+    mmdLoader.load(MODEL_FILE, (mesh) => {
+      scene.add(mesh);
+
+      if (mesh.geometry && mesh.geometry.iks) {
+        mesh.geometry.iks = [];
+      }
+
+      const modelBones = new Map();
+      const modelRestWorldQuat = new Map();
+      mesh.updateMatrixWorld(true);
+
+      mesh.traverse((obj) => {
+        if (obj.isBone) {
+          obj.name = obj.name.replace(/:/g, '');
+          const clean = obj.name.replace(/^mixamorig\d*/i, '').toLowerCase();
+          modelBones.set(clean, obj);
+          const q = new THREE.Quaternion();
+          obj.getWorldQuaternion(q);
+          modelRestWorldQuat.set(clean, q);
+        }
+      });
+
+      mixer = new THREE.AnimationMixer(mesh);
+
+      let loaded = 0;
+      MOTION_FILES.forEach((item, index) => {
+        fbxLoader.load(item.file, (fbx) => {
+          const clip = fbx.animations[0];
+
+          fbx.updateMatrixWorld(true);
+          const fbxRestWorldQuat = new Map();
+          const fbxParentRestWorldQuat = new Map();
+
+          fbx.traverse((obj) => {
+            if (obj.isBone) {
+              const clean = obj.name.split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+              const q = new THREE.Quaternion();
+              obj.getWorldQuaternion(q);
+              fbxRestWorldQuat.set(clean, q);
+
+              const pq = new THREE.Quaternion();
+              if (obj.parent) obj.parent.getWorldQuaternion(pq);
+              fbxParentRestWorldQuat.set(clean, pq);
+            }
+          });
+
+          const retargetedTracks = [];
+          const qAnim = new THREE.Quaternion();
+          const qDeltaWorld = new THREE.Quaternion();
+          const qTargetLocal = new THREE.Quaternion();
+          const qParentModel = new THREE.Quaternion();
+          const qParentModelInv = new THREE.Quaternion();
+
+          // Aポーズ→Tポーズ補正（腕を外側に広げる方向：左腕は+Z、右腕は-Z）
+          const armOffsetLeft = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.55);
+          const armOffsetRight = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -0.55);
+
+          clip.tracks.forEach(t => {
+            if (!t.name.endsWith('.quaternion')) return;
+
+            const dotIdx = t.name.lastIndexOf('.');
+            const rawBone = t.name.substring(0, dotIdx);
+            const clean = rawBone.split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+
+            const targetBone = modelBones.get(clean);
+            const fbxRest = fbxRestWorldQuat.get(clean);
+            const fbxParentRest = fbxParentRestWorldQuat.get(clean);
+            const modelRest = modelRestWorldQuat.get(clean);
+
+            if (!targetBone || !fbxRest || !fbxParentRest || !modelRest) return;
+
+            if (targetBone.parent) {
+              targetBone.parent.getWorldQuaternion(qParentModel);
+            } else {
+              qParentModel.identity();
+            }
+            qParentModelInv.copy(qParentModel).invert();
+
+            const newValues = new Float32Array(t.values.length);
+            const fbxRestInv = fbxRest.clone().invert();
+
+            for (let i = 0; i < t.values.length; i += 4) {
+              qAnim.set(t.values[i], t.values[i+1], t.values[i+2], t.values[i+3]);
+
+              // FBX上のワールド空間での純粋な回転変化量（軸反転は不要！）
+              qDeltaWorld.copy(fbxParentRest).multiply(qAnim).multiply(fbxRestInv);
+
+              // モデル側のボーンのローカル回転へ変換
+              qTargetLocal.copy(qParentModelInv).multiply(qDeltaWorld).multiply(modelRest);
+
+              // Aポーズ→Tポーズの初期角度差を補正
+              if (clean === 'leftarm') qTargetLocal.multiply(armOffsetLeft);
+              if (clean === 'rightarm') qTargetLocal.multiply(armOffsetRight);
+
+              newValues[i] = qTargetLocal.x;
+              newValues[i+1] = qTargetLocal.y;
+              newValues[i+2] = qTargetLocal.z;
+              newValues[i+3] = qTargetLocal.w;
+            }
+
+            retargetedTracks.push(new THREE.QuaternionKeyframeTrack(targetBone.name + '.quaternion', t.times, newValues));
+          });
+
+          const newClip = new THREE.AnimationClip(item.name, clip.duration, retargetedTracks);
+          actions[index] = mixer.clipAction(newClip);
+
+          const btn = document.createElement('button');
+          btn.textContent = item.name;
+          btn.onclick = () => {
+            document.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            if (currentAction && currentAction !== actions[index]) currentAction.fadeOut(0.3);
+            actions[index].reset().fadeIn(0.3).play();
+            currentAction = actions[index];
+          };
+          uiEl.appendChild(btn);
+
+          loaded++;
+          if (loaded === MOTION_FILES.length) {
+            statusEl.textContent = `準備完了（リターゲット済: ${loaded}本）`;
+            if (uiEl.firstChild) uiEl.firstChild.click();
+          }
+        });
+      });
+    });
+
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      if (mixer) mixer.update(clock.getDelta());
+      renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
