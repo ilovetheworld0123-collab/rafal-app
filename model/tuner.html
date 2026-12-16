@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rafal Motion Tuner (L/R)</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; overflow: hidden;
+    background: linear-gradient(180deg, #161b26 0%, #232b3e 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+    color: #e2e8f0;
+    display: flex;
+  }
+  #canvas-wrap {
+    flex: 1; position: relative; height: 100vh;
+  }
+  #panel {
+    width: 390px; height: 100vh; overflow-y: auto;
+    background: rgba(20, 25, 36, 0.95);
+    border-left: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 14px; display: flex; flex-direction: column; gap: 12px;
+  }
+  h2 { margin: 0; font-size: 15px; color: #90cdf4; letter-spacing: 0.04em; }
+  .section {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px; padding: 10px 12px;
+  }
+  .section-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px;
+  }
+  .section-title {
+    font-size: 11px; font-weight: bold; color: #a0aec0;
+    text-transform: uppercase;
+  }
+  select, button {
+    width: 100%; padding: 8px 10px; border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: #2d3748; color: #fff; font-size: 13px; cursor: pointer;
+  }
+  select:focus { outline: none; border-color: #63b3ed; }
+  .btn-row { display: flex; gap: 6px; margin-top: 8px; }
+  .btn-save { background: #2f855a; border-color: #38a169; font-weight: bold; }
+  .btn-save:hover { background: #276749; }
+  .btn-sub { background: #4a5568; font-size: 12px; padding: 6px 8px; }
+  .btn-mini {
+    width: auto; padding: 2px 7px; font-size: 10px;
+    background: #3b4659; border-radius: 5px;
+  }
+  .btn-mini:hover { background: #4a5568; }
+
+  .lr-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+  }
+  .col-label {
+    font-size: 10px; font-weight: bold; text-align: center;
+    padding: 2px 0; border-radius: 4px; margin-bottom: 6px;
+  }
+  .col-l { background: rgba(66, 153, 225, 0.2); color: #90cdf4; }
+  .col-r { background: rgba(237, 137, 54, 0.2); color: #fbd38d; }
+
+  .slider-row {
+    display: flex; flex-direction: column; margin-bottom: 7px;
+  }
+  .slider-header {
+    display: flex; justify-content: space-between; font-size: 10.5px; margin-bottom: 2px;
+  }
+  .slider-val { font-family: monospace; color: #63b3ed; }
+  .col-r-wrap .slider-val { color: #fbd38d; }
+  input[type="range"] {
+    width: 100%; accent-color: #63b3ed; cursor: pointer; margin: 0;
+  }
+  .col-r-wrap input[type="range"] {
+    accent-color: #ed8936;
+  }
+
+  #status {
+    font-size: 11px; color: #68d391; min-height: 16px; text-align: center; margin-top: 4px;
+  }
+  .timeline-box {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    width: 80%; max-width: 500px;
+    background: rgba(15, 20, 30, 0.85); backdrop-filter: blur(8px);
+    padding: 10px 16px; border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.15);
+    display: flex; align-items: center; gap: 12px;
+  }
+  .timeline-box button { width: auto; padding: 6px 12px; font-size: 12px; }
+</style>
+<script type="importmap">
+{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js","three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+  <div id="canvas-wrap">
+    <div class="timeline-box">
+      <button id="play-pause-btn">⏸ 一時停止</button>
+      <input type="range" id="seek-slider" min="0" max="1" step="0.001" value="0">
+      <span id="time-label" style="font-size:11px; font-family:monospace; width:75px; text-align:right;">0.00s</span>
+    </div>
+  </div>
+
+  <div id="panel">
+    <h2>モーション関節微調整（左右個別）</h2>
+
+    <div class="section">
+      <div class="section-header">
+        <span class="section-title">1. モーション選択</span>
+      </div>
+      <select id="motion-select"></select>
+      <div class="btn-row">
+        <button class="btn-sub" id="copy-prev-btn">前のモーション設定をコピー</button>
+        <button class="btn-sub" id="reset-btn">初期値に戻す</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-header">
+        <span class="section-title">2. 腕・肩・手の左右調整</span>
+        <div style="display:flex; gap:4px;">
+          <button class="btn-mini" id="mirror-l2r" title="左の設定を右へコピー">L → R 同期</button>
+          <button class="btn-mini" id="mirror-r2l" title="右の設定を左へコピー">R → L 同期</button>
+        </div>
+      </div>
+      <div class="lr-grid">
+        <div id="col-left">
+          <div class="col-label col-l">左腕 (Left)</div>
+        </div>
+        <div id="col-right" class="col-r-wrap">
+          <div class="col-label col-r">右腕 (Right)</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="section-header">
+        <span class="section-title">3. 体幹・首</span>
+      </div>
+      <div id="col-center"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-header">
+        <span class="section-title">4. 保存・書き出し</span>
+      </div>
+      <button class="btn-save" id="save-server-btn">💾 motion_settings.json に上書き保存</button>
+      <div class="btn-row">
+        <button class="btn-sub" id="download-btn">JSONダウンロード</button>
+        <button class="btn-sub" id="copy-json-btn">JSONコピー</button>
+      </div>
+      <div id="status"></div>
+    </div>
+  </div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { MMDLoader } from 'three/addons/loaders/MMDLoader.js';
+import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+
+const MODEL_FILE = "rafal_mixamo.pmx";
+const MOTION_FILES = [{"name": "\u3042\u304f\u3073", "file": "\u3042\u304f\u3073.fbx"}, {"name": "\u5b09\u3057\u3044", "file": "\u5b09\u3057\u3044.fbx"}, {"name": "\u5f37\u304f\u9837\u304f", "file": "\u5f37\u304f\u9837\u304f.fbx"}, {"name": "\u6012\u308b", "file": "\u6012\u308b.fbx"}, {"name": "\u601d\u8003", "file": "\u601d\u8003.fbx"}, {"name": "\u60b2\u3057\u3044", "file": "\u60b2\u3057\u3044.fbx"}, {"name": "\u62cd\u624b", "file": "\u62cd\u624b.fbx"}, {"name": "\u7167\u308c\u308b", "file": "\u7167\u308c\u308b.fbx"}, {"name": "\u71b1\u5f01", "file": "\u71b1\u5f01.fbx"}, {"name": "\u901a\u5e38\u5f85\u6a5f", "file": "\u901a\u5e38\u5f85\u6a5f.fbx"}, {"name": "\u9837\u304d", "file": "\u9837\u304d.fbx"}, {"name": "\u98df\u3079\u308b\u30fb\u98f2\u3080", "file": "\u98df\u3079\u308b\u30fb\u98f2\u3080.fbx"}, {"name": "\u9996\u3092\u632f\u308b", "file": "\u9996\u3092\u632f\u308b.fbx"}];
+const RAW_SETTINGS = {"Acknowledging": {"shoulderY": 0.12, "shoulderFwd": 0.4, "spread": 0.36, "forward": 0.36, "armTwist": 0.12, "elbowBend": -0.6, "wristBend": -0.36, "wristTwist": -0.06, "fingerCurl": 0.8, "thumbCurl": -0.5, "spinePitch": 0, "neckPitch": -0.1}, "Dice Idle": {"shoulderY": -0.02, "shoulderFwd": 0, "spread": 0.56, "forward": -0.5, "armTwist": 0.02, "elbowBend": 0.46, "wristBend": 0.06, "wristTwist": 0.3, "fingerCurl": 0.8, "thumbCurl": 0, "spinePitch": 0, "neckPitch": -0.22}, "Male Standing Pose": {"shoulderY": 0, "shoulderFwd": 0, "spread": 0.62, "forward": 0.04, "armTwist": 0, "elbowBend": 0, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Pointing": {"shoulderY": 0, "shoulderFwd": 0.04, "spread": 0.62, "forward": -0.06, "armTwist": 0, "elbowBend": 0, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": -0.5, "spinePitch": 0, "neckPitch": 0}, "Seated Idle": {"shoulderY": 0, "shoulderFwd": 0, "spread": 0.62, "forward": 0.04, "armTwist": 0, "elbowBend": 0, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0.1, "neckPitch": 0}, "Shaking Head No": {"shoulderY": 0.16, "shoulderFwd": 0.4, "spread": 0.26, "forward": 0.14, "armTwist": 0.02, "elbowBend": -0.6, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Shrugging": {"shoulderY": 0.02, "shoulderFwd": -0.4, "spread": 1.1, "forward": 0.08, "armTwist": -0.02, "elbowBend": -0.58, "wristBend": 0.6, "wristTwist": 0.14, "fingerCurl": 0.5, "thumbCurl": 0.12, "spinePitch": 0.1, "neckPitch": 0}, "Sitting Idle": {"shoulderY": 0, "shoulderFwd": 0, "spread": 0.62, "forward": 0.04, "armTwist": 0, "elbowBend": 0, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Sitting": {"shoulderY": 0, "shoulderFwd": 0, "spread": 0.88, "forward": 0.26, "armTwist": 0.02, "elbowBend": 0.1, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Thinking": {"shoulderY": 0.04, "shoulderFwd": 0.18, "spread": 0.82, "forward": 0.04, "armTwist": 0.6, "elbowBend": -0.22, "wristBend": 0, "wristTwist": 0.48, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": -0.02, "neckPitch": 0}, "Thoughtful Head Shake": {"shoulderY": 0.08, "shoulderFwd": 0.4, "spread": 0.42, "forward": 0.04, "armTwist": 0.08, "elbowBend": 0.06, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Warrior Idle": {"shoulderY": 0, "shoulderFwd": 0.4, "spread": 0.32, "forward": 0.12, "armTwist": 0.08, "elbowBend": 0, "wristBend": 0, "wristTwist": 0, "fingerCurl": 0, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Writing": {"shoulderY": 0.14, "shoulderFwd": 0.04, "spread": 0.48, "forward": 0.12, "armTwist": 0.04, "elbowBend": -0.02, "wristBend": -0.22, "wristTwist": -0.12, "fingerCurl": 0.18, "thumbCurl": 0, "spinePitch": 0, "neckPitch": 0}, "Yawn": {"shoulderY": 0.16, "shoulderFwd": 0.28, "spread": 0.4, "forward": 0.12, "armTwist": 0, "elbowBend": -0.54, "wristBend": -0.4, "wristTwist": -0.26, "fingerCurl": 0.8, "thumbCurl": -0.5, "spinePitch": 0, "neckPitch": 0}};
+
+const DEFAULT_VALS = {
+  L_shoulderY: 0.0,   R_shoulderY: 0.0,
+  L_shoulderFwd: 0.0, R_shoulderFwd: 0.0,
+  L_spread: 0.62,     R_spread: 0.62,
+  L_forward: 0.04,    R_forward: 0.04,
+  L_armTwist: 0.0,    R_armTwist: 0.0,
+  L_elbowBend: 0.0,   R_elbowBend: 0.0,
+  L_wristBend: 0.0,   R_wristBend: 0.0,
+  L_wristTwist: 0.0,  R_wristTwist: 0.0,
+  L_fingerCurl: 0.0,  R_fingerCurl: 0.0,
+  L_thumbCurl: 0.0,   R_thumbCurl: 0.0,
+  spinePitch: 0.0,    neckPitch: 0.0
+};
+
+// 旧フォーマット（左右共通キー）があれば自動でL_/R_に展開して引き継ぐ
+const ALL_SETTINGS = {};
+for (const [mName, cfg] of Object.entries(RAW_SETTINGS)) {
+  const migrated = { ...DEFAULT_VALS };
+  const baseKeys = ['shoulderY', 'shoulderFwd', 'spread', 'forward', 'armTwist', 'elbowBend', 'wristBend', 'wristTwist', 'fingerCurl', 'thumbCurl'];
+  baseKeys.forEach(bk => {
+    if (cfg[bk] !== undefined) {
+      migrated['L_' + bk] = cfg[bk];
+      migrated['R_' + bk] = cfg[bk];
+    }
+    if (cfg['L_' + bk] !== undefined) migrated['L_' + bk] = cfg['L_' + bk];
+    if (cfg['R_' + bk] !== undefined) migrated['R_' + bk] = cfg['R_' + bk];
+  });
+  if (cfg.spinePitch !== undefined) migrated.spinePitch = cfg.spinePitch;
+  if (cfg.neckPitch !== undefined) migrated.neckPitch = cfg.neckPitch;
+  ALL_SETTINGS[mName] = migrated;
+}
+
+const ARM_PARAMS = [
+  { base: 'shoulderY',   label: '肩 上下',     min: -0.6, max: 0.6, step: 0.01 },
+  { base: 'shoulderFwd', label: '肩 前後',     min: -0.6, max: 0.6, step: 0.01 },
+  { base: 'spread',      label: '腕 開き',     min: -0.5, max: 1.5, step: 0.01 },
+  { base: 'forward',     label: '腕 前後',     min: -1.0, max: 1.0, step: 0.01 },
+  { base: 'armTwist',    label: '腕 ひねり',   min: -1.5, max: 1.5, step: 0.01 },
+  { base: 'elbowBend',   label: 'ひじ 曲げ',   min: -1.2, max: 1.2, step: 0.01 },
+  { base: 'wristBend',   label: '手首 曲げ',   min: -1.0, max: 1.0, step: 0.01 },
+  { base: 'wristTwist',  label: '手首 ひねり', min: -1.5, max: 1.5, step: 0.01 },
+  { base: 'fingerCurl',  label: '4指 握り',    min: -0.5, max: 1.2, step: 0.01 },
+  { base: 'thumbCurl',   label: '親指 曲げ',   min: -0.8, max: 0.8, step: 0.01 }
+];
+
+const CENTER_PARAMS = [
+  { key: 'spinePitch', label: '背骨 前傾 (spinePitch)', min: -0.5, max: 0.5, step: 0.01 },
+  { key: 'neckPitch',  label: '首 前傾 (neckPitch)',    min: -0.6, max: 0.6, step: 0.01 }
+];
+
+// Three.js 初期化
+const wrap = document.getElementById('canvas-wrap');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(42, wrap.clientWidth / wrap.clientHeight, 0.1, 1000);
+camera.position.set(0, 13.5, 24);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+wrap.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 11.5, 0);
+controls.enableDamping = true;
+controls.update();
+
+scene.add(new THREE.AmbientLight(0xffffff, 1.85));
+const dl = new THREE.DirectionalLight(0xfff8ee, 1.4);
+dl.position.set(8, 22, 16);
+scene.add(dl);
+scene.add(new THREE.GridHelper(20, 20, 0x4a5568, 0x2d3748));
+
+let meshObj = null, mixer = null, curAction = null;
+let mBones = new Map(), mRest = new Map();
+const rawFbxData = new Map();
+let currentMotionName = "";
+let lastEditedName = "";
+let isPaused = false;
+
+function getSetting(name) {
+  if (!ALL_SETTINGS[name]) ALL_SETTINGS[name] = { ...DEFAULT_VALS };
+  return { ...DEFAULT_VALS, ...ALL_SETTINGS[name] };
+}
+
+function buildClip(name) {
+  const data = rawFbxData.get(name);
+  if (!data) return null;
+  const { clip, fRest, fPRest } = data;
+  const s = getSetting(name);
+
+  const qShldL = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.L_shoulderFwd, s.L_shoulderY));
+  const qShldR = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.R_shoulderFwd, -s.R_shoulderY));
+  const qArmL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.L_armTwist, s.L_forward, s.L_spread));
+  const qArmR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(-s.R_armTwist, -s.R_forward, -s.R_spread));
+  const qElbL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.L_elbowBend, 0));
+  const qElbR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.R_elbowBend, 0));
+  const qWstL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.L_wristTwist, 0, s.L_wristBend));
+  const qWstR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(-s.R_wristTwist, 0, -s.R_wristBend));
+  const qFngL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -s.L_fingerCurl));
+  const qFngR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, s.R_fingerCurl));
+  const qThmL  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -s.L_thumbCurl, -s.L_thumbCurl * 0.5));
+  const qThmR  = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, s.R_thumbCurl, s.R_thumbCurl * 0.5));
+  const qSpine = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.spinePitch, 0, 0));
+  const qNeck  = new THREE.Quaternion().setFromEuler(new THREE.Euler(s.neckPitch, 0, 0));
+
+  const tracks = [];
+  const qA = new THREE.Quaternion(), qD = new THREE.Quaternion(), qT = new THREE.Quaternion(), qP = new THREE.Quaternion(), qPI = new THREE.Quaternion();
+
+  clip.tracks.forEach(t => {
+    const isQuat = t.name.endsWith('.quaternion');
+    const isPos = t.name.endsWith('.position');
+    const k = t.name.substring(0, t.name.lastIndexOf('.')).split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+    const tb = mBones.get(k);
+    if (!tb) return;
+
+    if (isPos && k === 'hips') {
+      const basePos = tb.position.clone();
+      const fbxBaseY = t.values[1] || 1;
+      const pVals = new Float32Array(t.values.length);
+      for (let i = 0; i < t.values.length; i += 3) {
+        pVals[i] = basePos.x;
+        pVals[i+1] = basePos.y + (t.values[i+1] - fbxBaseY) * 0.12;
+        pVals[i+2] = basePos.z;
+      }
+      tracks.push(new THREE.VectorKeyframeTrack(tb.name + '.position', t.times, pVals));
+      return;
+    }
+
+    if (!isQuat) return;
+    const fr = fRest.get(k), fpr = fPRest.get(k), mr = mRest.get(k);
+    if (!fr || !fpr || !mr) return;
+    if (tb.parent) tb.parent.getWorldQuaternion(qP); else qP.identity();
+    qPI.copy(qP).invert();
+    const vals = new Float32Array(t.values.length), frInv = fr.clone().invert();
+
+    const isLeftFinger4 = /^lefthand(index|middle|ring|pinky)[123]$/.test(k);
+    const isRightFinger4 = /^righthand(index|middle|ring|pinky)[123]$/.test(k);
+    const isLeftThumb = /^lefthandthumb[123]$/.test(k);
+    const isRightThumb = /^righthandthumb[123]$/.test(k);
+
+    for (let i = 0; i < t.values.length; i += 4) {
+      qA.set(t.values[i], t.values[i+1], t.values[i+2], t.values[i+3]);
+      qD.copy(fpr).multiply(qA).multiply(frInv);
+      qT.copy(qPI).multiply(qD).multiply(mr);
+
+      if (k === 'leftshoulder') qT.multiply(qShldL);
+      else if (k === 'rightshoulder') qT.multiply(qShldR);
+      else if (k === 'leftarm') qT.multiply(qArmL);
+      else if (k === 'rightarm') qT.multiply(qArmR);
+      else if (k === 'leftforearm') qT.multiply(qElbL);
+      else if (k === 'rightforearm') qT.multiply(qElbR);
+      else if (k === 'lefthand') qT.multiply(qWstL);
+      else if (k === 'righthand') qT.multiply(qWstR);
+      else if (isLeftFinger4) qT.multiply(qFngL);
+      else if (isRightFinger4) qT.multiply(qFngR);
+      else if (isLeftThumb) qT.multiply(qThmL);
+      else if (isRightThumb) qT.multiply(qThmR);
+      else if (k === 'spine' || k === 'spine2') qT.multiply(qSpine);
+      else if (k === 'neck') qT.multiply(qNeck);
+
+      vals[i] = qT.x; vals[i+1] = qT.y; vals[i+2] = qT.z; vals[i+3] = qT.w;
+    }
+    tracks.push(new THREE.QuaternionKeyframeTrack(tb.name + '.quaternion', t.times, vals));
+  });
+  return new THREE.AnimationClip(name, clip.duration, tracks);
+}
+
+function applyAndPlay(name, keepTime = false) {
+  if (!mixer || !rawFbxData.has(name)) return;
+  const prevTime = (keepTime && curAction) ? curAction.time : 0;
+
+  mixer.stopAllAction();
+  const clip = buildClip(name);
+  curAction = mixer.clipAction(clip);
+  curAction.reset();
+  curAction.time = prevTime;
+  curAction.play();
+  mixer.update(0);
+}
+
+// スライダーUI生成
+const sliderInputs = {};
+const sliderLabels = {};
+
+function createSliderRow(container, key, label, min, max, step) {
+  const row = document.createElement('div');
+  row.className = 'slider-row';
+  row.innerHTML = `
+    <div class="slider-header">
+      <span>${label}</span>
+      <span class="slider-val">0.00</span>
+    </div>
+    <input type="range" min="${min}" max="${max}" step="${step}" value="0">
+  `;
+  container.appendChild(row);
+
+  const inp = row.querySelector('input');
+  const valSpan = row.querySelector('.slider-val');
+  sliderInputs[key] = inp;
+  sliderLabels[key] = valSpan;
+
+  inp.addEventListener('input', () => {
+    const v = parseFloat(inp.value);
+    valSpan.textContent = v.toFixed(2);
+    if (!ALL_SETTINGS[currentMotionName]) ALL_SETTINGS[currentMotionName] = { ...DEFAULT_VALS };
+    ALL_SETTINGS[currentMotionName][key] = v;
+    lastEditedName = currentMotionName;
+    applyAndPlay(currentMotionName, true);
+  });
+}
+
+const colLeft = document.getElementById('col-left');
+const colRight = document.getElementById('col-right');
+const colCenter = document.getElementById('col-center');
+
+ARM_PARAMS.forEach(p => {
+  createSliderRow(colLeft,  'L_' + p.base, p.label, p.min, p.max, p.step);
+  createSliderRow(colRight, 'R_' + p.base, p.label, p.min, p.max, p.step);
+});
+CENTER_PARAMS.forEach(p => {
+  createSliderRow(colCenter, p.key, p.label, p.min, p.max, p.step);
+});
+
+function syncSlidersToMotion(name) {
+  const s = getSetting(name);
+  Object.keys(sliderInputs).forEach(k => {
+    const v = s[k] ?? 0;
+    sliderInputs[k].value = v;
+    sliderLabels[k].textContent = v.toFixed(2);
+  });
+}
+
+// 左右同期ボタン
+document.getElementById('mirror-l2r').onclick = () => {
+  const s = getSetting(currentMotionName);
+  ARM_PARAMS.forEach(p => { s['R_' + p.base] = s['L_' + p.base]; });
+  ALL_SETTINGS[currentMotionName] = s;
+  syncSlidersToMotion(currentMotionName);
+  applyAndPlay(currentMotionName, true);
+  showStatus("左の設定を右へ同期しました");
+};
+
+document.getElementById('mirror-r2l').onclick = () => {
+  const s = getSetting(currentMotionName);
+  ARM_PARAMS.forEach(p => { s['L_' + p.base] = s['R_' + p.base]; });
+  ALL_SETTINGS[currentMotionName] = s;
+  syncSlidersToMotion(currentMotionName);
+  applyAndPlay(currentMotionName, true);
+  showStatus("右の設定を左へ同期しました");
+};
+
+const motionSelect = document.getElementById('motion-select');
+MOTION_FILES.forEach(m => {
+  const opt = document.createElement('option');
+  opt.value = m.name;
+  opt.textContent = m.name;
+  motionSelect.appendChild(opt);
+});
+
+motionSelect.addEventListener('change', () => {
+  lastEditedName = currentMotionName;
+  currentMotionName = motionSelect.value;
+  syncSlidersToMotion(currentMotionName);
+  applyAndPlay(currentMotionName, false);
+});
+
+document.getElementById('reset-btn').onclick = () => {
+  ALL_SETTINGS[currentMotionName] = { ...DEFAULT_VALS };
+  syncSlidersToMotion(currentMotionName);
+  applyAndPlay(currentMotionName, true);
+  showStatus("初期値にリセットしました");
+};
+
+document.getElementById('copy-prev-btn').onclick = () => {
+  if (!lastEditedName || !ALL_SETTINGS[lastEditedName]) {
+    showStatus("コピー元の設定がありません");
+    return;
+  }
+  ALL_SETTINGS[currentMotionName] = { ...ALL_SETTINGS[lastEditedName] };
+  syncSlidersToMotion(currentMotionName);
+  applyAndPlay(currentMotionName, true);
+  showStatus(`「${lastEditedName}」の設定をコピーしました`);
+};
+
+// タイムライン操作
+const playPauseBtn = document.getElementById('play-pause-btn');
+const seekSlider = document.getElementById('seek-slider');
+const timeLabel = document.getElementById('time-label');
+
+playPauseBtn.onclick = () => {
+  isPaused = !isPaused;
+  playPauseBtn.textContent = isPaused ? "▶ 再生" : "⏸ 一時停止";
+};
+
+seekSlider.addEventListener('input', () => {
+  if (!curAction) return;
+  isPaused = true;
+  playPauseBtn.textContent = "▶ 再生";
+  const dur = curAction.getClip().duration;
+  curAction.time = parseFloat(seekSlider.value) * dur;
+  mixer.update(0);
+  timeLabel.textContent = `${curAction.time.toFixed(2)}s`;
+});
+
+function showStatus(msg) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  setTimeout(() => { if (el.textContent === msg) el.textContent = ""; }, 3000);
+}
+
+document.getElementById('save-server-btn').onclick = async () => {
+  try {
+    const res = await fetch('/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ALL_SETTINGS, null, 2)
+    });
+    if (res.ok) showStatus("✅ motion_settings.json に保存しました！");
+    else showStatus("❌ 保存に失敗しました");
+  } catch (e) {
+    showStatus("❌ サーバー通信エラー");
+  }
+};
+
+document.getElementById('download-btn').onclick = () => {
+  const blob = new Blob([JSON.stringify(ALL_SETTINGS, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'motion_settings.json';
+  a.click();
+  showStatus("JSONをダウンロードしました");
+};
+
+document.getElementById('copy-json-btn').onclick = () => {
+  navigator.clipboard.writeText(JSON.stringify(ALL_SETTINGS, null, 2));
+  showStatus("クリップボードにコピーしました");
+};
+
+// モデル＆FBXロード
+const mmdLoader = new MMDLoader();
+const fbxLoader = new FBXLoader();
+
+mmdLoader.load(MODEL_FILE, (mesh) => {
+  meshObj = mesh;
+  scene.add(mesh);
+  if (mesh.geometry?.iks) mesh.geometry.iks = [];
+
+  mesh.updateMatrixWorld(true);
+  mesh.traverse(o => {
+    if (o.isBone) {
+      o.name = o.name.replace(/:/g, '');
+      const k = o.name.replace(/^mixamorig\d*/i, '').toLowerCase();
+      mBones.set(k, o);
+      const q = new THREE.Quaternion(); o.getWorldQuaternion(q); mRest.set(k, q);
+    }
+  });
+
+  mixer = new THREE.AnimationMixer(mesh);
+
+  let loaded = 0;
+  MOTION_FILES.forEach(item => {
+    fbxLoader.load(item.file, (fbx) => {
+      const clip = fbx.animations[0];
+      fbx.updateMatrixWorld(true);
+      const fRest = new Map(), fPRest = new Map();
+      fbx.traverse(o => {
+        if (o.isBone) {
+          const k = o.name.split('/').pop().replace(/:/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
+          const q = new THREE.Quaternion(); o.getWorldQuaternion(q); fRest.set(k, q);
+          const pq = new THREE.Quaternion(); if (o.parent) o.parent.getWorldQuaternion(pq); fPRest.set(k, pq);
+        }
+      });
+      rawFbxData.set(item.name, { clip, fRest, fPRest });
+
+      if (++loaded === MOTION_FILES.length && MOTION_FILES.length > 0) {
+        currentMotionName = MOTION_FILES[0].name;
+        motionSelect.value = currentMotionName;
+        syncSlidersToMotion(currentMotionName);
+        applyAndPlay(currentMotionName, false);
+      }
+    });
+  });
+});
+
+const clock = new THREE.Clock();
+(function anim() {
+  requestAnimationFrame(anim);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  controls.update();
+  if (mixer && !isPaused) {
+    mixer.update(dt);
+    if (curAction) {
+      const dur = curAction.getClip().duration || 1;
+      seekSlider.value = (curAction.time % dur) / dur;
+      timeLabel.textContent = `${(curAction.time % dur).toFixed(2)}s`;
+    }
+  }
+  renderer.render(scene, camera);
+})();
+
+addEventListener('resize', () => {
+  camera.aspect = wrap.clientWidth / wrap.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(wrap.clientWidth, wrap.clientHeight);
+});
+</script>
+</body>
+</html>
