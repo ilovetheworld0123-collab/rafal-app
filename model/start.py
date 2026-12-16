@@ -87,7 +87,9 @@ html = r'''<!DOCTYPE html>
     position: relative;
     width: 100%;
     height: 100dvh;
-    max-width: calc(100dvh * (9 / 19.5));
+    max-width: 100%;
+    border-radius: 0;
+    border: none;
     overflow: hidden;
     background-color: #161b28;
     box-shadow: 0 0 40px rgba(0, 0, 0, 0.85);
@@ -100,7 +102,6 @@ html = r'''<!DOCTYPE html>
       border: 2px solid rgba(255, 255, 255, 0.14);
     }
   }
-
   #bg-layer {
     position: absolute; inset: 0;
     background-image: __BG_CSS__;
@@ -271,6 +272,26 @@ html = r'''<!DOCTYPE html>
   .top-pill-btn:active { transform: scale(0.94); }
   .top-pill-btn.active {
     background: #3182ce; border-color: #90cdf4; color: #fff;
+  }
+
+  @media (max-width: 519px), (min-width: 520px) and (max-height: 900px) {
+    #clock-badge {
+      top: calc(env(safe-area-inset-top, 12px) + 8px);
+      left: 6px;
+      max-width: 32%;
+      padding: 4px 6px;
+      font-size: 9px;
+      gap: 2px;
+    }
+    #top-right-btns {
+      top: calc(env(safe-area-inset-top, 12px) + 8px);
+      right: 6px;
+      gap: 2px;
+    }
+    .top-pill-btn {
+      padding: 4px;
+      font-size: 8.5px;
+    }
   }
 
   #bubble-wrap {
@@ -3773,8 +3794,11 @@ mmdLoader.load(MODEL_FILE, (mesh) => {
 
     let loaded = 0;
     MOTION_FILES.forEach(item => {
+      const fbxPath = item.file.startsWith('model/') || !MODEL_FILE.startsWith('model/')
+        ? item.file
+        : `model/${item.file}`;
       fbxLoader.load(
-        item.file,
+        fbxPath,
         (fbx) => {
           try {
             const clip = fbx.animations[0];
@@ -3923,9 +3947,8 @@ def sync_root_index(current_html):
     if os.path.exists(root_index):
         if not os.path.exists("../index_backup.html"):
             shutil.copy2(root_index, "../index_backup.html")
-        root_html = current_html.replace('"rafal_mixamo.pmx"', '"model/rafal_mixamo.pmx"').replace('"../bg.png"', '"bg.png"')
-        for m in motions:
-            root_html = root_html.replace(f'"{m["file"]}"', f'"model/{m["file"]}"')
+        root_html = current_html.replace('"rafal_mixamo.pmx"', '"model/rafal_mixamo.pmx"')
+        root_html = root_html.replace("url('../bg.png')", "url('./bg.png')")
         with open(root_index, "w", encoding="utf-8") as f:
             f.write(root_html)
 
