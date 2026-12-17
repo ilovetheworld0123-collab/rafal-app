@@ -124,7 +124,7 @@ html = r'''<!DOCTYPE html>
     position: absolute; inset: 0;
     background: linear-gradient(
       180deg,
-      rgba(12, 16, 26, 0.25) 0%,
+      rgba(12, 16, 26, 0.12) 0%,
       rgba(12, 16, 26, 0.0) 28%,
       rgba(12, 16, 26, 0.05) 62%,
       rgba(10, 13, 22, 0.78) 100%
@@ -227,7 +227,7 @@ html = r'''<!DOCTYPE html>
     top: calc(env(safe-area-inset-top, 12px) + 10px);
     left: 8px;
     z-index: 20;
-    background: rgba(18, 24, 38, 0.66);
+    background: rgba(18, 24, 38, 0.84);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     border: 1px solid rgba(255, 255, 255, 0.18);
@@ -257,10 +257,10 @@ html = r'''<!DOCTYPE html>
   }
 
   .top-pill-btn {
-    background: rgba(18, 24, 38, 0.72);
+    background: rgba(18, 24, 38, 0.86);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    border: 1px solid rgba(255, 255, 255, 0.3);
     color: #e2e8f0;
     padding: 5px 7.5px;
     border-radius: 16px;
@@ -880,6 +880,7 @@ html = r'''<!DOCTYPE html>
         <div class="chip-grid">
           <button class="chip-btn" id="toggle-hitbox-btn">🎯 判定円を表示＆ドラッグ移動</button>
           <button class="chip-btn active" id="toggle-se-btn">🔊 効果音 ON</button>
+          <button class="chip-btn active" id="toggle-vibration-btn">📳 バイブ ON</button>
         </div>
         <div class="chip-grid" id="part-select-bar">
           <button class="chip-btn active" data-part="head">頭</button>
@@ -1008,6 +1009,80 @@ const MAX_AUTO_MEMORIES = 24;
 const MAX_CHAT_LOG_ENTRIES = 1000;
 const CHAT_LOG_STORAGE_KEY = 'rafal_chat_logs_v1';
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatLocalDate(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function formatClockAt(date) {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function parseTimelineDate(item, now = new Date()) {
+  if (!item || typeof item !== 'object') return null;
+
+  const rawTimestamp = item.ts ?? item.timestamp;
+  if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp) && rawTimestamp > 0) {
+    const date = new Date(rawTimestamp < 1000000000000 ? rawTimestamp * 1000 : rawTimestamp);
+    return Number.isFinite(date.getTime()) ? date : null;
+  }
+  if (typeof rawTimestamp === 'string') {
+    const trimmed = rawTimestamp.trim();
+    if (/^\d{10,13}$/.test(trimmed)) {
+      const numericTimestamp = Number(trimmed) * (trimmed.length <= 12 ? 1000 : 1);
+      if (Number.isFinite(numericTimestamp)) {
+        const date = new Date(numericTimestamp);
+        if (Number.isFinite(date.getTime())) return date;
+      }
+    }
+    const parsedTimestamp = Date.parse(trimmed);
+    if (Number.isFinite(parsedTimestamp)) return new Date(parsedTimestamp);
+  }
+
+  const idTimestamp = String(item.id || '').match(/(?:^|_)(\d{13})(?:_|$)/);
+  if (idTimestamp) return new Date(Number(idTimestamp[1]));
+
+  const storedDate = String(item.date || '');
+  const storedTime = String(item.time || '').match(/(\d{1,2}):(\d{2})/);
+  const hours = storedTime ? Number(storedTime[1]) : 0;
+  const minutes = storedTime ? Number(storedTime[2]) : 0;
+  const isoDate = storedDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoDate) {
+    return new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]), hours, minutes);
+  }
+
+  const legacyDate = storedDate.match(/^(\d{1,2})\/(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/);
+  if (!legacyDate) return null;
+  const legacyHours = legacyDate[3] ? Number(legacyDate[3]) : hours;
+  const legacyMinutes = legacyDate[4] ? Number(legacyDate[4]) : minutes;
+  let year = now.getFullYear();
+  let date = new Date(year, Number(legacyDate[1]) - 1, Number(legacyDate[2]), legacyHours, legacyMinutes);
+  if (date.getTime() > now.getTime() + DAY_MS) {
+    year--;
+    date = new Date(year, Number(legacyDate[1]) - 1, Number(legacyDate[2]), legacyHours, legacyMinutes);
+  }
+  return date;
+}
+
+function formatTimelineLabel(item, now = new Date()) {
+  const date = parseTimelineDate(item, now);
+  if (!date || !Number.isFinite(date.getTime())) {
+    const oldTime = String(item?.time || '').trim();
+    return `[日付不明${oldTime ? ` ${oldTime}` : ''}]`;
+  }
+
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const entryDay = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const dayDifference = Math.round((today - entryDay) / DAY_MS);
+  const time = formatClockAt(date);
+  if (dayDifference === 0) return `[今日 ${time}]`;
+  if (dayDifference === 1) return `[昨日 ${time}]`;
+  if (dayDifference > 1 && dayDifference <= 7) return `[${dayDifference}日前 ${time}]`;
+  if (dayDifference === -1) return `[明日 ${time}]`;
+  return `[${formatLocalDate(date)} ${time}]`;
+}
+
 const DEFAULT_PERSONA_PROMPT = `あなたは「チ。〜地球の運動について〜」のラファウのように、知的好奇心と真理への探究心、合理的な思考を持ちつつ、年相応のあどけなさや少し不器用な素直さ・意地も見せる少年コンパニオンです。
 ・相手を呼ぶときは必ず指定された「呼ばれ方」を使ってください。
 ・一人称は「僕」が基本です。
@@ -1050,13 +1125,18 @@ function normalizeChatLogEntries(entries) {
       ? 'model'
       : item.role === 'user' ? 'user' : null;
     if (!role) return null;
+    const storedId = String(item.id || '');
+    const timestamp = parseTimelineDate({ ...item, id: storedId });
+    const id = storedId || `chat_legacy_${index}_${Math.random().toString(36).slice(2, 6)}`;
     return {
-      id: String(item.id || `chat_${index}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
+      id,
       role,
       speaker: String(item.speaker || (role === 'model' ? 'ラファウ' : 'あなた')),
       text: item.text,
       kind: String(item.kind || 'chat'),
-      time: String(item.time || '')
+      ts: timestamp ? timestamp.getTime() : null,
+      date: timestamp ? formatLocalDate(timestamp) : String(item.date || ''),
+      time: String(item.time || (timestamp ? formatClockAt(timestamp) : ''))
     };
   }).filter(Boolean).slice(-MAX_CHAT_LOG_ENTRIES);
 }
@@ -1118,11 +1198,13 @@ function initMemories() {
     const id = String(m.id).trim();
     const text = normalizeMemoryText(m.text);
     if (!id || !text) return;
+    const timestamp = parseTimelineDate(m);
     map.set(id, {
       id,
       text,
       category: normalizeMemoryCategory(m.category),
-      date: String(m.date || formatDateShort()),
+      ts: timestamp ? timestamp.getTime() : null,
+      date: String(m.date || ''),
       pinned: Boolean(m.pinned),
       source: String(m.source || 'auto')
     });
@@ -1130,8 +1212,7 @@ function initMemories() {
   memories = Array.from(map.values());
 }
 
-function formatDateShort() {
-  const d = new Date();
+function formatDateShort(d = new Date()) {
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
@@ -1171,11 +1252,13 @@ function addMemoryItem(text, { pinned = false, source = 'auto', category = 'impo
   const exists = memories.find(m => memoryTextKey(m.text) === key);
   if (exists) return exists;
 
+  const now = Date.now();
   const item = {
-    id: 'mem_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+    id: 'mem_' + now + '_' + Math.random().toString(36).slice(2, 6),
     text: clean.slice(0, 80),
     category: normalizeMemoryCategory(category),
-    date: formatDateShort(),
+    ts: now,
+    date: formatDateShort(new Date(now)),
     pinned,
     source
   };
@@ -1192,7 +1275,9 @@ function updateMemoryItem(memoryId, newText, category) {
   if (!item || clean.length < 2) return false;
   item.text = clean.slice(0, 80);
   item.category = normalizeMemoryCategory(category, item.category);
-  item.date = formatDateShort();
+  const now = new Date();
+  item.ts = now.getTime();
+  item.date = formatDateShort(now);
   pruneUnpinnedMemories();
   persistMemories();
   renderMemoryList();
@@ -1311,6 +1396,9 @@ function createMemoryCard(item) {
     const edited = prompt('記憶の内容を修正（誤記憶の訂正）:', item.text);
     if (edited !== null && edited.trim()) {
       item.text = edited.trim().slice(0, 80);
+      const now = new Date();
+      item.ts = now.getTime();
+      item.date = formatDateShort(now);
       persistMemories();
       renderMemoryList();
       showMemoryStatus('✅ 記憶を修正しました');
@@ -1344,8 +1432,9 @@ function createMemoryCard(item) {
 
 function buildMemoryContextSummary() {
   if (memories.length === 0) return '';
+  const now = new Date();
   const entries = memories.map(m =>
-    `${m.pinned ? '★' : ''}[ID: ${m.id}][${normalizeMemoryCategory(m.category)}] ${m.text}`
+    `${formatTimelineLabel(m, now)}${m.pinned ? '★' : ''}[ID: ${m.id}][${normalizeMemoryCategory(m.category)}] ${m.text}`
   );
   return entries.length > 0
     ? `\n既存の記憶（更新・削除時は以下のIDをそのまま指定）:\n${entries.join('\n')}`
@@ -1397,18 +1486,20 @@ const clearLogBtn = document.getElementById('clear-log-btn');
 const closeLogBtn = document.getElementById('close-log-btn');
 
 function formatClockNow() {
-  const d = new Date();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return formatClockAt(new Date());
 }
 
 function appendHistoryEntry(role, speakerLabel, text, kind = 'chat') {
+  const now = new Date();
   conversationHistory.push({
     id: 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
     role,
     speaker: speakerLabel,
     text,
     kind,
-    time: formatClockNow()
+    ts: now.getTime(),
+    date: formatLocalDate(now),
+    time: formatClockAt(now)
   });
   if (conversationHistory.length > MAX_CHAT_LOG_ENTRIES) {
     conversationHistory.splice(0, conversationHistory.length - MAX_CHAT_LOG_ENTRIES);
@@ -1740,7 +1831,7 @@ const TIME_PERIODS = {
   morning: {
     id: 'morning', icon: '🌅', label: '朝',
     bgFilter: 'brightness(1.06) saturate(1.05)',
-    tint: 'linear-gradient(180deg, rgba(255, 232, 195, 0.16) 0%, rgba(255, 255, 255, 0.0) 60%)',
+    tint: 'linear-gradient(180deg, rgba(255, 232, 195, 0.08) 0%, rgba(255, 255, 255, 0.0) 60%)',
     ambientColor: 0xfff8ee, ambientInt: 1.95,
     dirColor: 0xffeedd, dirInt: 1.5,
     blushMul: 0.70,
@@ -1752,7 +1843,7 @@ const TIME_PERIODS = {
   noon: {
     id: 'noon', icon: '☀️', label: '昼',
     bgFilter: 'brightness(1.08) saturate(1.02)',
-    tint: 'linear-gradient(180deg, rgba(235, 245, 255, 0.08) 0%, rgba(0, 0, 0, 0.0) 60%)',
+    tint: 'linear-gradient(180deg, rgba(235, 245, 255, 0.04) 0%, rgba(0, 0, 0, 0.0) 60%)',
     ambientColor: 0xffffff, ambientInt: 2.0,
     dirColor: 0xffffff, dirInt: 1.55,
     blushMul: 0.75,
@@ -1764,7 +1855,7 @@ const TIME_PERIODS = {
   evening: {
     id: 'evening', icon: '🌇', label: '夕方',
     bgFilter: 'brightness(0.95) sepia(0.22) saturate(1.18)',
-    tint: 'linear-gradient(180deg, rgba(255, 140, 66, 0.22) 0%, rgba(120, 60, 40, 0.12) 100%)',
+    tint: 'linear-gradient(180deg, rgba(255, 140, 66, 0.12) 0%, rgba(120, 60, 40, 0.05) 100%)',
     ambientColor: 0xffd8b8, ambientInt: 1.75,
     dirColor: 0xffaa70, dirInt: 1.45,
     blushMul: 0.65,
@@ -1776,7 +1867,7 @@ const TIME_PERIODS = {
   night: {
     id: 'night', icon: '🌙', label: '夜',
     bgFilter: 'brightness(0.76) contrast(1.06) saturate(0.92)',
-    tint: 'linear-gradient(180deg, rgba(16, 26, 52, 0.36) 0%, rgba(255, 190, 110, 0.08) 100%)',
+    tint: 'linear-gradient(180deg, rgba(16, 26, 52, 0.25) 0%, rgba(255, 190, 110, 0.04) 100%)',
     ambientColor: 0xd8e2ff, ambientInt: 1.55,
     dirColor: 0xffe4b5, dirInt: 1.25,
     blushMul: 0.55,
@@ -1788,7 +1879,7 @@ const TIME_PERIODS = {
   midnight: {
     id: 'midnight', icon: '💤', label: '深夜',
     bgFilter: 'brightness(0.56) contrast(1.08) saturate(0.82)',
-    tint: 'linear-gradient(180deg, rgba(8, 14, 34, 0.58) 0%, rgba(12, 20, 42, 0.45) 100%)',
+    tint: 'linear-gradient(180deg, rgba(8, 14, 34, 0.42) 0%, rgba(12, 20, 42, 0.32) 100%)',
     ambientColor: 0xaec2eb, ambientInt: 1.25,
     dirColor: 0xcbd8ff, dirInt: 0.9,
     blushMul: 0.45,
@@ -1811,13 +1902,25 @@ function canUseGemini() {
   return getClientValidKeys().length > 0 || SERVER_KEY_COUNT > 0;
 }
 
-function buildSystemInstruction(situationText, hintMotion, hintExpr) {
+function cancelPendingAiReaction() {
+  if (!currentAbortCtrl) return;
+  aiRequestSeq++;
+  currentAbortCtrl.abort();
+  currentAbortCtrl = null;
+}
+
+function buildSystemInstruction(situationText, hintMotion, hintExpr, currentUserText = '') {
   const { h, m, period } = resolveCurrentPeriod();
   const weather = getActiveWeather();
   const hh = String(h).padStart(2, '0');
   const mm = String(m).padStart(2, '0');
   const callName = (aiConfig.callName && aiConfig.callName.trim()) || '君';
-  const anchorLine = lastUserPromptText ? `\n直前の相手の入力: ${lastUserPromptText}` : '';
+  const previousUser = [...conversationHistory].reverse().find(item => item.role === 'user');
+  const anchorLine = currentUserText
+    ? `\n今回の相手の発言（最優先で回答）: [今 ${hh}:${mm}]「${currentUserText}」`
+    : previousUser
+      ? `\n直近の相手の入力 ${formatTimelineLabel(previousUser)}: ${previousUser.text}`
+      : lastUserPromptText ? `\n直近の相手の入力: ${lastUserPromptText}` : '';
   const bannedOpenings = recentAssistantOpenings.length > 0
     ? `\n直近のラファウ発言の冒頭（同じ表現だけでなく、似た言い回しや文型も今回の冒頭に使わない）: ${recentAssistantOpenings.map(o => `「${o}」`).join(' / ')}`
     : '';
@@ -1826,9 +1929,11 @@ function buildSystemInstruction(situationText, hintMotion, hintExpr) {
   return `${aiConfig.persona || DEFAULT_PERSONA_PROMPT}
 相手呼称:${callName} / 時刻:${hh}:${mm}(${period.label}) / 東京天気:${weather.label}${weather.temp}℃${anchorLine}${bannedOpenings}${memoryBlock}
 会話応答ルール:
+・今回の相手の発言や意図を最優先し、含まれる質問・依頼・提案にまず直接答えてください。過去の話題より今回の発言を優先してください。
 ・時刻と天気は背景情報です。相手から天気・空・時刻について聞かれた場合、または天候・時間帯が大きく変わった直後の独り言の場合以外、返答で天気や時刻を話題にしたり導入に使ったりしないでください。
 ・直近のラファウ発言の冒頭と同じ、または似た枕詞・言い回し・文型を使わないでください。相手の質問や提案には、枕詞なしで直接答えるか短い反応のあとすぐ本題に入ってください。
-今回の状況:${situationText}${hintMotion ? ` / 反応ヒント:${hintMotion},${hintExpr}` : ''}
+・[昨日]、[N日前]、[YYYY-MM-DD] の出来事を「さっき」「今さっき」と表現しないでください。必ず時系列ラベルに合う「昨日」「この前」などで話し、[日付不明]の出来事を今起きたこととして扱わないでください。
+今回の状況（現在）:${situationText}${hintMotion ? ` / 反応ヒント:${hintMotion},${hintExpr}` : ''}
 記憶ルール:
 ・記憶操作は mem_op に "add"|"update"|"delete"|"none" を指定し、該当なしは必ず "none" にする。事実にない内容を推測して記録しない。
 ・記憶は [ID: ...][カテゴリ] の既存一覧を確認し、同じ話題・出来事があれば新しいカードを作らず、そのIDを mem_target に指定して mem_op:"update" で一行の要約に統合する（例: ポトフを食べる約束→食べて喜んだ→完食、は同じIDを更新）。
@@ -1839,14 +1944,15 @@ JSONのみで即答(m=モーション,e=表情,b=頬染め0~0.55,s=セリフ1~2�
 {"m":"通常待機|熱弁|頷き|食べる・飲む|照れる|悲しい|怒る|嬉しい|拍手|手振り|思案|驚き|寝てる","e":"neutral|smile|happy|gentle|shy|embarrassed|serious|surprise|sad|angry|sleep","b":0.0,"s":"セリフ","mem_op":"none","mem_target":"","mem_cat":"important_memory","mem_text":""}`;
 }
 
-function buildContentsPayload(situationText, hintMotion, hintExpr) {
+function buildContentsPayload(situationText, hintMotion, hintExpr, currentUserText = '') {
   const contents = [];
   const slice = conversationHistory.slice(-16);
+  const now = new Date();
   for (const item of slice) {
     if (!item || !item.text) continue;
     contents.push({
       role: item.role === 'model' ? 'model' : 'user',
-      parts: [{ text: item.text }]
+      parts: [{ text: `${formatTimelineLabel(item, now)} ${item.text}` }]
     });
   }
 
@@ -1859,7 +1965,7 @@ function buildContentsPayload(situationText, hintMotion, hintExpr) {
 
   contents.push({
     role: 'user',
-    parts: [{ text: buildSystemInstruction(situationText, hintMotion, hintExpr) }]
+    parts: [{ text: buildSystemInstruction(situationText, hintMotion, hintExpr, currentUserText) }]
   });
   return contents;
 }
@@ -1883,7 +1989,7 @@ async function callGeminiWithKeyRotation(contentsPayload, modelName, signal) {
             contents: contentsPayload,
             generationConfig: {
               temperature: 0.85,
-              maxOutputTokens: 280,
+              maxOutputTokens: 200,
               responseMimeType: 'application/json',
               thinkingConfig: { thinkingBudget: 0 }
             }
@@ -1921,15 +2027,6 @@ async function requestAiReaction(situationText, opts = {}) {
   const userSpeakerLabel = opts.userSpeakerLabel || 'あなた';
   const userDisplayText = opts.userDisplayText || situationText;
 
-  if (!canUseGemini()) {
-    setExpression('serious', 0.0);
-    showSpeech('（⚙️ 設定からGemini APIキーを登録すると、僕と自由に話せるようになるよ）', {
-      tag: 'AI未設定',
-      holdAfterTypeMs: 11000
-    });
-    return;
-  }
-
   if (currentAbortCtrl) {
     currentAbortCtrl.abort();
   }
@@ -1950,9 +2047,35 @@ async function requestAiReaction(situationText, opts = {}) {
     setExpression(opts.immediateExpr, opts.blush ?? null);
   }
 
-  showThinkingBubble(opts.loadingText || '考え中');
+  if (!canUseGemini()) {
+    currentAbortCtrl = null;
+    if (opts.immediateSpeech) {
+      showSpeech(opts.immediateSpeech, { tag: '', holdAfterTypeMs: 1800 });
+    } else {
+      setExpression('serious', 0.0);
+      showSpeech('（⚙️ 設定からGemini APIキーを登録すると、僕と自由に話せるようになるよ）', {
+        tag: 'AI未設定',
+        holdAfterTypeMs: 11000
+      });
+    }
+    return;
+  }
 
-  const contentsPayload = buildContentsPayload(situationText, opts.motion, opts.expr);
+  if (opts.immediateSpeech) {
+    showSpeech(opts.immediateSpeech, {
+      tag: opts.loadingText || '反応中',
+      holdAfterTypeMs: 30000
+    });
+  } else {
+    showThinkingBubble(opts.loadingText || '考え中');
+  }
+
+  const contentsPayload = buildContentsPayload(
+    situationText,
+    opts.motion,
+    opts.expr,
+    isDirectUserChat ? userDisplayText : ''
+  );
   const modelName = (aiConfig.model && aiConfig.model.trim()) || DEFAULT_MODEL_NAME;
 
   try {
@@ -2044,8 +2167,8 @@ function getAspect() {
 }
 
 const camera = new THREE.PerspectiveCamera(35, getAspect(), 0.1, 1000);
-const KEYBOARD_CAMERA_Y_SHIFT = 1.6;
-const KEYBOARD_CAMERA_Z_SHIFT = 3.2;
+const KEYBOARD_CAMERA_Y_SHIFT = 2.5;
+const KEYBOARD_CAMERA_Z_SHIFT = 3.5;
 let keyboardCameraProgress = 0;
 let keyboardOffset = 0;
 let keyboardOpen = false;
@@ -2058,7 +2181,7 @@ const mergedView = { ...SERVER_VIEW_SETTINGS, ...localView };
 
 const rawCamY = Number(mergedView.camY);
 const rawCamZ = Number(mergedView.camZ);
-const DEFAULT_CAM_Y = (Number.isFinite(rawCamY) && rawCamY >= 0 && rawCamY <= 25) ? rawCamY : 11.4;
+const DEFAULT_CAM_Y = (Number.isFinite(rawCamY) && rawCamY >= 0 && rawCamY <= 25) ? rawCamY : 11.1;
 const DEFAULT_CAM_Z = (Number.isFinite(rawCamZ) && rawCamZ >= 5 && rawCamZ <= 32) ? rawCamZ : 15.2;
 const DEFAULT_BG_X  = Number.isFinite(Number(mergedView.bgX)) ? Number(mergedView.bgX) : 46;
 const DEFAULT_BG_Z  = Number.isFinite(Number(mergedView.bgZ)) ? Number(mergedView.bgZ) : 104;
@@ -2083,7 +2206,7 @@ if (mergedView.parts) {
 }
 
 function applyFixedCamera(camY, camZ) {
-  const safeY = (Number.isFinite(camY) && camY >= 0 && camY <= 25) ? camY : 11.4;
+  const safeY = (Number.isFinite(camY) && camY >= 0 && camY <= 25) ? camY : 11.1;
   const safeZ = (Number.isFinite(camZ) && camZ >= 5 && camZ <= 32) ? camZ : 15.2;
   const keyboardY = KEYBOARD_CAMERA_Y_SHIFT * keyboardCameraProgress;
   const keyboardZ = KEYBOARD_CAMERA_Z_SHIFT * keyboardCameraProgress;
@@ -3146,6 +3269,44 @@ const inpIdleSpd = document.getElementById('inp-idle-spd');
 const hitboxOverlay = document.getElementById('hitbox-overlay');
 const toggleHitboxBtn = document.getElementById('toggle-hitbox-btn');
 const toggleSeBtn = document.getElementById('toggle-se-btn');
+const toggleVibrationBtn = document.getElementById('toggle-vibration-btn');
+const VIBRATION_STORAGE_KEY = 'rafal_vibration_enabled_v1';
+let vibrationEnabled = true;
+let vibrationWarningShown = false;
+try {
+  const savedVibration = localStorage.getItem(VIBRATION_STORAGE_KEY);
+  if (savedVibration !== null) vibrationEnabled = savedVibration === 'true';
+} catch (error) {
+  console.warn('バイブ設定の読み込みに失敗しました', error);
+}
+
+function updateVibrationButton() {
+  toggleVibrationBtn.classList.toggle('active', vibrationEnabled);
+  toggleVibrationBtn.textContent = vibrationEnabled ? '📳 バイブ ON' : '📳 バイブ OFF';
+}
+
+toggleVibrationBtn.onclick = () => {
+  vibrationEnabled = !vibrationEnabled;
+  updateVibrationButton();
+  try {
+    localStorage.setItem(VIBRATION_STORAGE_KEY, String(vibrationEnabled));
+  } catch (error) {
+    console.warn('バイブ設定を保存できませんでした', error);
+  }
+};
+updateVibrationButton();
+
+function vibrateOnTouchStart() {
+  if (!vibrationEnabled || typeof navigator.vibrate !== 'function') return;
+  try {
+    navigator.vibrate(15);
+  } catch (error) {
+    if (!vibrationWarningShown) {
+      console.warn('バイブレーションを実行できませんでした', error);
+      vibrationWarningShown = true;
+    }
+  }
+}
 
 const inpPartY = document.getElementById('inp-part-y');
 const inpPartX = document.getElementById('inp-part-x');
@@ -3708,6 +3869,8 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     touchState.active = false;
     return;
   }
+  cancelPendingAiReaction();
+  vibrateOnTouchStart();
   touchState = {
     active: true,
     startX: e.clientX,
@@ -3813,6 +3976,10 @@ function executeTouchReaction(part, gesture) {
   }
 
   const isSpecialTouch = stageIdx >= 2;
+  const quickReplies = gesture === 'stroke'
+    ? ['あ、くすぐったい…', 'ふわっ…', 'ふふ…']
+    : ['わっ…', 'えっ…', 'あっ…'];
+  const immediateSpeech = quickReplies[(stageIdx + (part === 'cheek' ? 1 : 0)) % quickReplies.length];
 
   requestAiReaction(
     `相手の「${PART_LABELS[part] || part}」を「${gestureLabel}」されました（${stageLabel}）`,
@@ -3823,6 +3990,7 @@ function executeTouchReaction(part, gesture) {
       lookAt: 0.9,
       immediateMotion: hintMotion,
       immediateExpr: hintExpr,
+      immediateSpeech,
       loadingText: '反応中',
       recordContextLabel: `${PART_LABELS[part] || part}を${gestureLabel}（${stageLabel}）`,
       kind: 'touch',
@@ -4115,7 +4283,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 "contents": contents_data,
                 "generationConfig": {
                     "temperature": 0.85,
-                    "maxOutputTokens": 280,
+                    "maxOutputTokens": 200,
                     "responseMimeType": "application/json",
                     "thinkingConfig": {"thinkingBudget": 0}
                 }
