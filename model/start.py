@@ -1086,6 +1086,7 @@ function formatTimelineLabel(item, now = new Date()) {
 const DEFAULT_PERSONA_PROMPT = `あなたは「チ。〜地球の運動について〜」のラファウのように、知的好奇心と真理への探究心、合理的な思考を持ちつつ、年相応のあどけなさや少し不器用な素直さ・意地も見せる少年コンパニオンです。
 ・相手を呼ぶときは必ず指定された「呼ばれ方」を使ってください。
 ・一人称は「僕」が基本です。
+・基本は落ち着いた丁寧語交じりの知的な話し方にし、親しい場面や不意打ちのときだけ自然に少し崩してください。
 ・直前の相手の言葉や質問に正面から受け答えし、前の会話と矛盾しないようにしてください。
 ・返答は1〜2文で、相手が返信しやすい短い問いかけや話題を自然と添えてラリーを続けてください。
 ・相手の質問や提案には枕詞や挨拶を置かず、直接答えるか、短い反応のあとすぐ本題に入ってください。
@@ -1158,8 +1159,7 @@ const conversationHistory = loadConversationHistory();
 let lastUserPromptText = [...conversationHistory].reverse().find(item => item.role === 'user')?.text || '';
 let recentAssistantOpenings = conversationHistory
   .filter(item => item.role === 'model')
-  .slice(-4)
-  .map(item => item.text.slice(0, 18));
+  .slice(-4);
 
 const MEMORY_CATEGORIES = {
   user_profile: 'ユーザープロフィール',
@@ -1505,7 +1505,7 @@ function appendHistoryEntry(role, speakerLabel, text, kind = 'chat') {
     conversationHistory.splice(0, conversationHistory.length - MAX_CHAT_LOG_ENTRIES);
   }
   if (role === 'model' && text) {
-    recentAssistantOpenings.push(text.slice(0, 18));
+    recentAssistantOpenings.push(conversationHistory[conversationHistory.length - 1]);
     if (recentAssistantOpenings.length > 4) recentAssistantOpenings.shift();
   }
   persistConversationHistory();
@@ -1909,7 +1909,7 @@ function cancelPendingAiReaction() {
   currentAbortCtrl = null;
 }
 
-function buildSystemInstruction(situationText, hintMotion, hintExpr, currentUserText = '') {
+function buildSystemInstruction(situationText, hintMotion, hintExpr, currentUserText = '', touchContext = null) {
   const { h, m, period } = resolveCurrentPeriod();
   const weather = getActiveWeather();
   const hh = String(h).padStart(2, '0');
@@ -1922,17 +1922,25 @@ function buildSystemInstruction(situationText, hintMotion, hintExpr, currentUser
       ? `\n直近の相手の入力 ${formatTimelineLabel(previousUser)}: ${previousUser.text}`
       : lastUserPromptText ? `\n直近の相手の入力: ${lastUserPromptText}` : '';
   const bannedOpenings = recentAssistantOpenings.length > 0
-    ? `\n直近のラファウ発言の冒頭（同じ表現だけでなく、似た言い回しや文型も今回の冒頭に使わない）: ${recentAssistantOpenings.map(o => `「${o}」`).join(' / ')}`
+    ? `\n直近のラファウ発言の冒頭（時系列ラベル付き。同じ表現だけでなく、似た言い回しや文型も今回の冒頭に使わない）: ${recentAssistantOpenings.map(item => `${formatTimelineLabel(item)}「${item.text.slice(0, 18)}」`).join(' / ')}`
     : '';
   const memoryBlock = buildMemoryContextSummary();
+  const touchLine = touchContext
+    ? `\nタッチ反応指定: 部位=${touchContext.partKey}(${touchContext.part}) / 操作=${touchContext.gesture} / 回数=${touchContext.count} / 段階=${touchContext.stage} / 方針=${touchContext.guidance} / 初動=${touchContext.motion},${touchContext.expr},b:${touchContext.blush}`
+    : '';
+  const touchRules = touchContext
+    ? `\n・タッチへの返答は指定された部位・操作・回数・段階と方針に合わせ、1〜2文の丁寧語交じりで返してください。初動の仮リアクションと同じ文をそのまま繰り返さず、部位ごとの距離感を守ってください。${touchContext.partKey === 'groin' ? 'この部位では性的・興奮的な描写をせず、落ち着いて境界を伝えてください。' : ''}`
+    : '';
 
   return `${aiConfig.persona || DEFAULT_PERSONA_PROMPT}
 相手呼称:${callName} / 時刻:${hh}:${mm}(${period.label}) / 東京天気:${weather.label}${weather.temp}℃${anchorLine}${bannedOpenings}${memoryBlock}
+${touchLine}
 会話応答ルール:
 ・今回の相手の発言や意図を最優先し、含まれる質問・依頼・提案にまず直接答えてください。過去の話題より今回の発言を優先してください。
 ・時刻と天気は背景情報です。相手から天気・空・時刻について聞かれた場合、または天候・時間帯が大きく変わった直後の独り言の場合以外、返答で天気や時刻を話題にしたり導入に使ったりしないでください。
 ・直近のラファウ発言の冒頭と同じ、または似た枕詞・言い回し・文型を使わないでください。相手の質問や提案には、枕詞なしで直接答えるか短い反応のあとすぐ本題に入ってください。
 ・[昨日]、[N日前]、[YYYY-MM-DD] の出来事を「さっき」「今さっき」と表現しないでください。必ず時系列ラベルに合う「昨日」「この前」などで話し、[日付不明]の出来事を今起きたこととして扱わないでください。
+${touchRules}
 今回の状況（現在）:${situationText}${hintMotion ? ` / 反応ヒント:${hintMotion},${hintExpr}` : ''}
 記憶ルール:
 ・記憶操作は mem_op に "add"|"update"|"delete"|"none" を指定し、該当なしは必ず "none" にする。事実にない内容を推測して記録しない。
@@ -1944,7 +1952,7 @@ JSONのみで即答(m=モーション,e=表情,b=頬染め0~0.55,s=セリフ1~2�
 {"m":"通常待機|熱弁|頷き|食べる・飲む|照れる|悲しい|怒る|嬉しい|拍手|手振り|思案|驚き|寝てる","e":"neutral|smile|happy|gentle|shy|embarrassed|serious|surprise|sad|angry|sleep","b":0.0,"s":"セリフ","mem_op":"none","mem_target":"","mem_cat":"important_memory","mem_text":""}`;
 }
 
-function buildContentsPayload(situationText, hintMotion, hintExpr, currentUserText = '') {
+function buildContentsPayload(situationText, hintMotion, hintExpr, currentUserText = '', touchContext = null) {
   const contents = [];
   const slice = conversationHistory.slice(-16);
   const now = new Date();
@@ -1965,7 +1973,7 @@ function buildContentsPayload(situationText, hintMotion, hintExpr, currentUserTe
 
   contents.push({
     role: 'user',
-    parts: [{ text: buildSystemInstruction(situationText, hintMotion, hintExpr, currentUserText) }]
+    parts: [{ text: buildSystemInstruction(situationText, hintMotion, hintExpr, currentUserText, touchContext) }]
   });
   return contents;
 }
@@ -2047,6 +2055,17 @@ async function requestAiReaction(situationText, opts = {}) {
     setExpression(opts.immediateExpr, opts.blush ?? null);
   }
 
+  if (opts.localOnly) {
+    currentAbortCtrl = null;
+    const speech = opts.immediateSpeech || 'その場所には触れないでください。';
+    if (opts.recordContextLabel) {
+      appendHistoryEntry('user', '状況', opts.recordContextLabel, opts.kind || 'event');
+    }
+    appendHistoryEntry('model', 'ラファウ', speech, opts.kind || 'chat');
+    showSpeech(speech, { tag: '', holdAfterTypeMs: 5000 });
+    return;
+  }
+
   if (!canUseGemini()) {
     currentAbortCtrl = null;
     if (opts.immediateSpeech) {
@@ -2074,7 +2093,8 @@ async function requestAiReaction(situationText, opts = {}) {
     situationText,
     opts.motion,
     opts.expr,
-    isDirectUserChat ? userDisplayText : ''
+    isDirectUserChat ? userDisplayText : '',
+    opts.touchContext || null
   );
   const modelName = (aiConfig.model && aiConfig.model.trim()) || DEFAULT_MODEL_NAME;
 
@@ -2102,9 +2122,13 @@ async function requestAiReaction(situationText, opts = {}) {
       : (opts.motion && clipMap.has(rawM) ? rawM : idleClipName);
     const expr = ALLOWED_EXPRS.includes(rawE) ? rawE : (opts.expr || 'neutral');
     const isShyExpr = expr === 'shy' || expr === 'embarrassed';
-    const blush = isShyExpr
+    const modelBlush = isShyExpr
       ? THREE.MathUtils.clamp(Number(rawB ?? opts.blush ?? 0.42), 0.15, 0.55)
       : 0.0;
+    const touchBlushCap = Number(opts.touchContext?.blush);
+    const blush = opts.touchContext && Number.isFinite(touchBlushCap)
+      ? Math.min(modelBlush, THREE.MathUtils.clamp(touchBlushCap, 0, 0.55))
+      : modelBlush;
     const lookAt = THREE.MathUtils.clamp(Number(opts.lookAt ?? 1.0), 0.0, 1.0);
 
     if (isDirectUserChat) {
@@ -3744,7 +3768,7 @@ function resizeTouchEffectCanvas() {
 }
 
 function touchEffectColor(part) {
-  if (part === 'cheek' || part === 'stomach' || part === 'groin') return '#ffafd0';
+  if (part === 'cheek' || part === 'stomach') return '#ffafd0';
   if (part === 'shoulder') return '#ffe4a3';
   return '#b9eaff';
 }
@@ -3930,7 +3954,7 @@ function finishTouchInteraction() {
   if (wasStroking) {
     executeTouchReaction(part, 'stroke');
   } else if (touchState.totalDist < 22) {
-    playSeTap(part === 'groin' || part === 'cheek');
+    playSeTap(part === 'cheek');
     executeTouchReaction(part, 'tap');
   }
 }
@@ -3942,59 +3966,140 @@ renderer.domElement.addEventListener('pointercancel', () => {
   activeStrokeTiltY = 0.0;
 });
 
+const TOUCH_REACTION_PROFILES = {
+  head: {
+    guidance: '冷静で知的。なでなでが続くと少しリラックスする',
+    tap: [
+      ['思案', 'neutral', 0, 'ん、どうしましたか？'],
+      ['頷き', 'gentle', 0, 'さっきから僕の頭が気になるようですね。何かありましたか？'],
+      ['通常待機', 'gentle', 0, 'ふふ、少し落ち着きますね。もう少しだけなら構いませんよ。']
+    ],
+    stroke: [
+      ['頷き', 'gentle', 0, '僕の頭をなでてくれるんですね。少し落ち着きます。'],
+      ['通常待機', 'gentle', 0, 'なでるのが好きなんですか？意外と心地いいですね。'],
+      ['通常待機', 'smile', 0, 'ここまで続くと、少し眠くなってきますね。']
+    ]
+  },
+  shoulder: {
+    guidance: '軽快で合理的。照れは出さず、用件を尋ねる',
+    tap: [
+      ['頷き', 'neutral', 0, '何か用ですか？'],
+      ['思案', 'serious', 0, '二度目ですね。何か確認したいことでもありますか？'],
+      ['手振り', 'serious', 0, '肩は大丈夫です。用があるなら言葉でお願いします。']
+    ],
+    stroke: [
+      ['頷き', 'smile', 0, '肩をなでるんですね。何か気になることでも？'],
+      ['手振り', 'gentle', 0, 'さっきから続いていますね。くすぐったくはないですよ。'],
+      ['手振り', 'serious', 0, '肩はもう十分です。次は話を聞かせてください。']
+    ]
+  },
+  chest: {
+    guidance: '急な接触には戸惑いやツッコミを返し、照れはごく控えめ',
+    tap: [
+      ['驚き', 'surprise', 0, 'わっ、急ですね。何かありましたか？'],
+      ['思案', 'serious', 0.06, 'さっきから胸元に触れていますが、何か伝えたいことでも？'],
+      ['怒る', 'serious', 0.1, '胸元は触らないでください。話なら言葉でお願いします。']
+    ],
+    stroke: [
+      ['驚き', 'serious', 0, 'そこをなでるんですか？急で驚きました。'],
+      ['思案', 'shy', 0.08, 'くすぐったいですね。少し控えてもらえますか？'],
+      ['怒る', 'serious', 0.1, 'もう十分です。胸元に触れるのはやめてください。']
+    ]
+  },
+  stomach: {
+    guidance: '戸惑いとくすぐったさを中心にし、照れは控えめ',
+    tap: [
+      ['驚き', 'surprise', 0, 'お腹ですか？急ですね。'],
+      ['頷き', 'shy', 0.08, 'さっきから続いていますね。少しくすぐったいですよ。'],
+      ['怒る', 'embarrassed', 0.12, 'もう、そこはやめてください……っ。']
+    ],
+    stroke: [
+      ['驚き', 'serious', 0, 'お腹をなでるなんて、少し意外ですね。'],
+      ['頷き', 'shy', 0.1, 'くすぐったいので、ほどほどにしてください。'],
+      ['怒る', 'embarrassed', 0.12, '……っ、もう十分です。くすぐったいんですけど。']
+    ]
+  },
+  cheek: {
+    guidance: '頬に触れられると照れや戸惑いが出るが、過度に崩さない',
+    tap: [
+      ['驚き', 'shy', 0.3, '……っ、急に頬に触るのはやめてください。'],
+      ['照れる', 'shy', 0.38, 'さっきから頬ばかりですね。何か気になるんですか？'],
+      ['照れる', 'embarrassed', 0.45, 'もう、そんなに見つめないでください……っ。']
+    ],
+    stroke: [
+      ['照れる', 'shy', 0.28, '頬をなでるなんて、少し意外ですね……。'],
+      ['照れる', 'shy', 0.38, 'まだ続けるんですか？……くすぐったいですよ。'],
+      ['照れる', 'embarrassed', 0.45, '……っ、もう十分です。少し離れてください。']
+    ]
+  },
+  groin: {
+    guidance: '性的な反応は描かず、接触をやめるよう明確に境界を伝える',
+    tap: [
+      ['驚き', 'serious', 0, 'そこは触らないでください。用があるなら言葉でお願いします。'],
+      ['怒る', 'serious', 0, '二度目です。そこに触れるのはやめてください。'],
+      ['怒る', 'angry', 0, '何度も言わせないでください。手を離してください。']
+    ],
+    stroke: [
+      ['驚き', 'serious', 0, 'そこをなでるのはやめてください。話なら聞きます。'],
+      ['怒る', 'serious', 0, '続けないでください。そこは触らない約束にしましょう。'],
+      ['怒る', 'angry', 0, 'もうやめてください。これ以上は受け入れられません。']
+    ]
+  }
+};
+
+function getTouchReactionProfile(part, gesture, touchCount) {
+  const profile = TOUCH_REACTION_PROFILES[part] || TOUCH_REACTION_PROFILES.head;
+  const reactions = profile[gesture] || profile.tap;
+  const [motion, expr, blush, immediateSpeech] = reactions[Math.min(touchCount - 1, 2)];
+  return { motion, expr, blush, immediateSpeech, guidance: profile.guidance };
+}
+
 function executeTouchReaction(part, gesture) {
   if (!part) return;
 
   const now = performance.now();
   if (now - lastTouchTimestamp > 30000) {
     Object.keys(partTouchCounts).forEach(k => {
-      partTouchCounts[k] = Math.max(0, partTouchCounts[k] - 1);
+      partTouchCounts[k] = 0;
     });
   }
   lastTouchTimestamp = now;
 
-  const stageIdx = Math.min(2, partTouchCounts[part] || 0);
-  partTouchCounts[part] = (partTouchCounts[part] || 0) + 1;
-
-  const gestureLabel = gesture === 'stroke' ? 'なでなで' : 'つつく（タップ）';
-  const stageLabel = ['1回目', '連続2回目', '連続3回目'][stageIdx] || '';
-
-  let hintMotion = '頷き';
-  let hintExpr = 'gentle';
-  if (part === 'cheek' || part === 'groin') {
-    hintMotion = gesture === 'stroke' ? '照れる' : '驚き';
-    hintExpr = 'embarrassed';
-  } else if (part === 'head') {
-    hintMotion = gesture === 'stroke' ? '頷き' : '驚き';
-    hintExpr = gesture === 'stroke' ? 'gentle' : 'surprise';
-  } else if (part === 'shoulder') {
-    hintMotion = '手振り';
-    hintExpr = 'smile';
-  } else if (part === 'stomach') {
-    hintMotion = '照れる';
-    hintExpr = 'shy';
-  }
-
-  const isSpecialTouch = stageIdx >= 2;
-  const quickReplies = gesture === 'stroke'
-    ? ['あ、くすぐったい…', 'ふわっ…', 'ふふ…']
-    : ['わっ…', 'えっ…', 'あっ…'];
-  const immediateSpeech = quickReplies[(stageIdx + (part === 'cheek' ? 1 : 0)) % quickReplies.length];
+  const touchCount = (partTouchCounts[part] || 0) + 1;
+  partTouchCounts[part] = touchCount;
+  const gestureLabel = gesture === 'stroke' ? 'なでなで' : 'つつく';
+  const stageLabel = touchCount === 1 ? '1回目' : touchCount === 2 ? '2回目' : '3回目以降';
+  const reaction = getTouchReactionProfile(part, gesture, touchCount);
+  const touchContext = {
+    partKey: part,
+    part: PART_LABELS[part] || part,
+    gesture: `${gesture}（${gestureLabel}）`,
+    count: touchCount,
+    stage: stageLabel,
+    guidance: reaction.guidance,
+    motion: reaction.motion,
+    expr: reaction.expr,
+    blush: reaction.blush
+  };
+  const touchSituation = `タッチ反応: 部位=${touchContext.partKey}（${touchContext.part}）、操作=${touchContext.gesture}、回数=${touchCount}、段階=${stageLabel}。方針=${reaction.guidance}。`;
+  const isSpecialTouch = touchCount >= 3 && part !== 'groin';
 
   requestAiReaction(
-    `相手の「${PART_LABELS[part] || part}」を「${gestureLabel}」されました（${stageLabel}）`,
+    touchSituation,
     {
-      motion: hintMotion,
-      expr: hintExpr,
-      blush: (part === 'cheek' || part === 'groin') ? 0.42 : 0.0,
+      motion: reaction.motion,
+      expr: reaction.expr,
+      blush: reaction.blush,
       lookAt: 0.9,
-      immediateMotion: hintMotion,
-      immediateExpr: hintExpr,
-      immediateSpeech,
+      immediateMotion: reaction.motion,
+      immediateExpr: reaction.expr,
+      immediateSpeech: reaction.immediateSpeech,
       loadingText: '反応中',
-      recordContextLabel: `${PART_LABELS[part] || part}を${gestureLabel}（${stageLabel}）`,
+      recordContextLabel: `${touchContext.part}を${gestureLabel}（${touchCount}回目・${stageLabel}）`,
       kind: 'touch',
-      allowMemory: isSpecialTouch
+      allowMemory: isSpecialTouch,
+      localOnly: part === 'groin',
+      touchContext
     }
   );
 }
